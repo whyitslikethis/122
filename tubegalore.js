@@ -266,7 +266,7 @@ Park.register({
 
   upstreamUrl(value, domains, base, upgrade = false) {
     if (typeof value !== 'string' || value.length > 16384 ||
-        /[\\x00-\\x20\\x7f\\\\]/.test(value)) return null;
+        /[\x00-\x20\x7f\\]/.test(value)) return null;
     try {
       const u = new URL(value, base);
       if (upgrade && u.protocol === 'http:') u.protocol = 'https:';
@@ -911,8 +911,8 @@ Park.register({
 
     // 官方 iXXX 插件已验证 ABXXX 使用 /api/videofile.php 返回真实 MP4 候选。
     if (pageUrl.protocol === 'https:' &&
-        /^(?:www\\.)?abxxx\\.(?:tube|com)$/i.test(pageUrl.hostname)) {
-      const videoId = /^\\/(?:video|videos|embed)\\/(\\d+)(?:\\/|$)/.exec(pageUrl.pathname)?.[1];
+        /^(?:www\.)?abxxx\.(?:tube|com)$/i.test(pageUrl.hostname)) {
+      const videoId = /^\/(?:video|videos|embed)\/(\d+)(?:\/|$)/.exec(pageUrl.pathname)?.[1];
       if (!videoId) throw Park.error('UNSUPPORTED', 'ABXXX 视频编号无效');
       const variants = await this.videoFileVariants('https://abxxx.com', videoId);
       if (!variants.length) throw Park.error('UNSUPPORTED', 'ABXXX 未提供可用的原生媒体地址');
