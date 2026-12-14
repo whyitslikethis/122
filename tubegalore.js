@@ -1,7 +1,7 @@
 
 /*
  * Tubegalore HentaiPark source
- * Version: 0.1.9
+ * Version: 0.2.0
  * Native MP4 playback for Eporner sources.
  */
 Park.register({
@@ -55,14 +55,14 @@ Park.register({
 
   key: 'tubegalore',
   name: 'Tubegalore',
-  version: '0.1.9',
+  version: '0.2.0',
   minAppVersion: '0.13.6',
   type: 'video',
   category: 'adult',
   color: '#E05A8A',
   description: '聚合成人视频站，支持热门、评分、分类与搜索',
   homepage: 'https://www.tubegalore.com',
-  domains: ['tubegalore.com', 'eporner.com'],
+  domains: ['tubegalore.com', 'eporner.com', 'fapcat.com'],
   language: 'zh',
 
   network: {
@@ -1105,6 +1105,20 @@ Park.register({
     if (!parts) throw Park.error('NOT_FOUND', '页面不存在');
 
     const sourceValue = this.payloadUrl(this.payloadOf(parts.l));
+    let sourceUrl;
+    try { sourceUrl = new URL(sourceValue); }
+    catch (_) { throw Park.error('UNSUPPORTED', '无法识别外部视频来源'); }
+
+    // Fapcat is protected by Cloudflare. Native HTTP cannot execute its
+    // browser challenge; return the original page to HentaiPark WebView
+    // instead of treating the challenge response as a failed site parser.
+    if (/^(?:www\.)?fapcat\.com$/i.test(sourceUrl.hostname)) {
+      return {
+        url: sourceUrl.href,
+        navigationDomains: ['fapcat.com', 'www.fapcat.com'],
+        frameDomains: [],
+      };
+    }
     const out = this.outUrl(parts);
     const candidates = [];
     const navigationDomains = new Set();
