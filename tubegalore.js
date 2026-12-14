@@ -1,9 +1,9 @@
 
 /*
  * Tubegalore HentaiPark source
- * Version: 0.2.5
+ * Version: 0.2.6
  * Native MP4 playback for Eporner / ABXXX / Fapcat。
- * Fapcat 直链只剔除确定失效的（404/410），其余照常原生播放；解析失败才回退网页。
+ * Fapcat 用原生 HTTP 取页面（不跑播放器 JS），不探测直链，按清晰度直出多档原画。
  */
 Park.register({
   i18n: {
@@ -56,7 +56,7 @@ Park.register({
 
   key: 'tubegalore',
   name: 'Tubegalore',
-  version: '0.2.5',
+  version: '0.2.6',
   minAppVersion: '0.13.6',
   type: 'video',
   category: 'adult',
@@ -385,23 +385,116 @@ Park.register({
     );
   },
 
-  // KVS 播放器的 flashvars 里：video_url 是正片，video_alt_url /
-  // video_alt_url2 是另外两档清晰度。只接受 fapcat.com 上的
-  // /get_file/.../*.mp4 路径，广告 CDN（bkcdn 等）一律丢弃。
-  fapcatVideoUrls(html) {
+  // KVS（fapcat 的播放器内核）把播放参数写在内联脚本里：
+  //   var flashvars = { video_url: 'https://.../get_file/.../x.mp4/', ... };
+  // 一页可能有多块 flashvars（主播放器 + 相关推荐），全部扫一遍。
+  // 这里用括号/引号配对的扫描器而不是正则：模板里的 \/ 转义、\u0026、
+  // 带引号的 key 都会把正则截断，匹配到的会是一条半截地址。
+  fapcatFields(html) {
     if (typeof html !== 'string' || html.length > 4 * 1024 * 1024) return [];
-    // 有些模板把引号写成 \"，先还原再匹配。
-    const text = html.replace(/\\(["'])/g, '$1');
-    const urls = [];
-    for (const key of ['video_url', 'video_alt_url', 'video_alt_url2']) {
-      const match = new RegExp(
-        '\\b' + key + '["\']?\\s*:\\s*(["\'])([\\s\\S]*?)\\1', 'i'
-      ).exec(text);
-      if (!match) continue;
-      const url = this.fapcatMediaUrl(match[2]);
-      if (url && !urls.includes(url)) urls.push(url);
+    const blocks = [];
+    const pattern = /\bflashvars(?:_\d+)?\s*=\s*(?=\{)/g;
+    let match;
+    while ((match = pattern.exec(html))) {
+      const block = this.fapcatObject(html, match.index + match[0].length);
+      if (block && Object.keys(block).length) blocks.push(block);
     }
-    return urls;
+    return blocks;
+  },
+
+  // 从 “{” 起做括号配对，只收顶层字符串字段。
+  // 只在键位（“{” 或 “,” 之后）尝试匹配字段名，否则带引号的 key 会被
+  // 当成字符串值整段吞掉。
+  fapcatObject(html, start) {
+    const out = {};
+    let depth = 0, quote = '', escaped = false, expectKey = false;
+    for (let i = start; i < html.length; i++) {
+      const c = html[i];
+      if (quote) {
+        if (escaped) escaped = false;
+        else if (c === '\\') escaped = true;
+        else if (c === quote) quote = '';
+        continue;
+      }
+      if (c === '{') { depth++; if (depth === 1) expectKey = true; continue; }
+      if (c === '}') {
+        depth--;
+        if (depth <= 0) return out;
+        continue;
+      }
+      if (depth !== 1) {
+        if (c === '"' || c === "'") quote = c;
+        continue;
+      }
+      if (expectKey) {
+        if (c === ' ' || c === '\n' || c === '\r' || c === '\t') continue;
+        const head = /^(?:([A-Za-z_$][\w$]*)|"([A-Za-z_$][\w$]*)"|'([A-Za-z_$][\w$]*)')\s*:\s*/.exec(html.slice(i));
+        if (head) {
+          const at = i + head[0].length;
+          const q = html[at];
+          const value = (q === '"' || q === "'") ? this.fapcatString(html, at + 1, q) : null;
+          if (value) {
+            out[head[1] || head[2] || head[3]] = value.text;
+            i = at + value.size + 1;
+            expectKey = false;
+            continue;
+          }
+          // 值不是字符串（嵌套对象 / 数字）：退回普通扫描，让括号正常计数。
+          i = at - 1;
+          expectKey = false;
+          continue;
+        }
+        expectKey = false;
+      }
+      if (c === ',') { expectKey = true; continue; }
+      if (c === '"' || c === "'") quote = c;
+    }
+    return out;
+  },
+
+  // 读一个带引号的字符串值，保留原始转义，交给 fapcatMediaUrl 统一归一化。
+  fapcatString(html, start, quote) {
+    let text = '';
+    for (let i = start; i < html.length; i++) {
+      const c = html[i];
+      if (c === '\\') {
+        if (i + 1 >= html.length) return null;
+        text += c + html[i + 1];
+        i++;
+        continue;
+      }
+      if (c === quote) return {text, size: text.length};
+      text += c;
+    }
+    return null;
+  },
+
+  // 从 flashvars 里挑正片：video_url / video_alt_url / video_alt_url2 …
+  // 多个 flashvars 块全部合并（主播放器和推荐位各有一份），按地址去重。
+  // “_text” 是同档清晰度标签（“720p”），“_redirect” = '1' 表示该档走跳转，跳过。
+  fapcatCandidates(blocks) {
+    const out = [];
+    for (const fields of (Array.isArray(blocks) ? blocks : [blocks])) {
+      if (!fields) continue;
+      for (const key of Object.keys(fields)) {
+        if (!/^video_(?:alt_)?url\d*$/.test(key)) continue;
+        if (fields[key + '_redirect'] === '1') continue;
+        const url = this.fapcatMediaUrl(fields[key]);
+        if (!url) continue;
+        const quality = parseInt(fields[key + '_text'], 10) || 0;
+        const old = out.find(x => x.url === url);
+        if (old) {
+          if (quality > old.quality) {
+            old.quality = quality;
+            old.label = quality ? quality + 'P' : 'MP4';
+          }
+          continue;
+        }
+        out.push({url, quality, label: quality ? quality + 'P' : 'MP4'});
+      }
+    }
+    out.sort((a, b) => b.quality - a.quality);
+    return out;
   },
 
   fapcatMediaUrl(raw) {
@@ -432,89 +525,75 @@ Park.register({
       return '';
     }
     if (url.protocol !== 'https:' ||
-        !/^(?:www\.)?fapcat\.com$/i.test(url.hostname) ||
+        !/^(?:[a-z0-9-]+\.)*fapcat\.com$/i.test(url.hostname) ||
         !/^\/get_file\/[^/]+\//.test(url.pathname) ||
         !/\.mp4\/?$/i.test(url.pathname) ||
         url.username || url.password || url.port || url.hash) return '';
     return url.href;
   },
 
-  // 探测直链能否被无凭据客户端拉取。只区分「确定失效」和「判不了」，
-  // 绝不把 Cloudflare 的 HTML 挑战页当成失效证据。
-  async fapcatProbe(url, referer) {
+  // 取页面原始 HTML。先用原生 HTTP：它不执行页面里的播放器 JS，flashvars
+  // 里那条时效直链不会被提前拉走。浏览器模式会真的把播放器跑起来，正片一起播，
+  // 紧接着原生播放器再请求同一条地址时就被站点判成「重复取用」，报 Source error。
+  // 只有当原生被 Cloudflare 拦下（拿不到 video_url）时才退回浏览器模式。
+  async fapcatPage(href) {
+    let body = '';
     try {
-      const response = await this.http.request({
-        url,
-        method: 'HEAD',
-        headers: {Referer: referer},
+      const native = await this.http.get(href, {
         mode: 'native',
-        followRedirects: false,
-        timeout: 8000,
+        timeout: 25000,
+        headers: {Accept: 'text/html,application/xhtml+xml'},
       });
-      if (response.status === 404 || response.status === 410) return 'gone';
-      if ([301, 302, 303, 307, 308].includes(response.status)) return 'unknown';
-      if (!response.ok) return 'unknown';
-      const type = String(this.responseHeader(response, 'content-type') || '')
-        .split(';')[0].trim().toLowerCase();
-      if (type === 'video/mp4' ||
-          type === 'application/octet-stream' ||
-          type === 'binary/octet-stream') return 'ok';
-      return 'unknown';
-    } catch (_) {
-      return 'unknown';
-    }
+      if (native && native.ok) body = String(native.body || '');
+    } catch (_) { body = ''; }
+    if (this.fapcatHasSource(body)) return body;
+    try {
+      const browser = await this.http.get(href, {
+        mode: 'browser',
+        timeout: 30000,
+        headers: {Accept: 'text/html,application/xhtml+xml'},
+      });
+      if (browser && browser.ok) {
+        const html = String(browser.body || '');
+        if (html) return html;
+      }
+    } catch (_) {}
+    return body;
+  },
+
+  fapcatHasSource(html) {
+    return typeof html === 'string' && /\bvideo_url\b/.test(html);
   },
 
   async fapcatVariants(pageUrl) {
-    const response = await this.http.get(pageUrl.href, {
-      mode: 'browser',
-      timeout: 30000,
-      headers: {Accept: 'text/html,application/xhtml+xml'},
-    });
-    if (!response.ok) {
-      throw Park.error('HTTP', 'Fapcat 视频页面请求失败', {status: response.status});
+    const page = pageUrl.href;
+    let html = await this.fapcatPage(page);
+    let candidates = this.fapcatCandidates(this.fapcatFields(html));
+
+    // 主页面取不到正片时，embed 页通常仍带同一份 flashvars。
+    if (!candidates.length) {
+      const id = /^\/(?:videos?|embed)\/(\d+)(?:\/|$)/.exec(pageUrl.pathname);
+      if (id) {
+        const embed = await this.fapcatPage('https://www.fapcat.com/embed/' + id[1] + '/');
+        if (embed) candidates = this.fapcatCandidates(this.fapcatFields(embed));
+      }
     }
-    const finalUrl = Park.url.response(this, response, pageUrl.href);
-    const actualPageUrl = (finalUrl && finalUrl.href) || pageUrl.href;
-    let actual;
-    try { actual = new URL(actualPageUrl); } catch (_) {}
-    if (!actual || !/^(?:www\.)?fapcat\.com$/i.test(actual.hostname)) {
-      throw Park.error('BLOCKED', 'Fapcat 页面跳转到了未授权域名');
-    }
-    const mediaUrls = this.fapcatVideoUrls(String(response.body || ''));
-    if (!mediaUrls.length) {
+    if (!candidates.length) {
       throw Park.error('PARSE', 'Fapcat 页面中未找到有效的 get_file 正片地址');
     }
 
-    // 逐条探一次，但只剔除「确定失效」的：
-    //   404 / 410                                    → 判死，剔除
-    //   video/mp4、octet-stream                      → 确定可播，排最前
-    //   403 / 405 / text/html / 网络错误 / 跳转      → 判不了（多半是 Cloudflare
-    //                                                  挡了无凭据 HEAD），保留
-    // 注意：不能把 HTML 一律判死，否则 CF 挑战页会让每一条都退化成网页播放。
-    const graded = [];
-    for (let index = 0; index < mediaUrls.length && index < 2; index++) {
-      const url = mediaUrls[index];
-      const state = await this.fapcatProbe(url, actual.href);
-      if (state === 'gone') continue;
-      graded.push({
-        state,
-        entry: {
-          url,
-          quality: 0,
-          label: index === 0 ? 'MP4 原画' : 'MP4 备用',
-          headers: {Referer: actual.href},
-        },
-      });
-    }
-    if (!graded.length) {
-      throw Park.error('PARSE', 'Fapcat 直链无法直接播放');
-    }
-    // 探明可播的排前面，判不了的按原顺序跟在后面。
-    graded.sort((a, b) => (a.state === 'ok' ? 0 : 1) - (b.state === 'ok' ? 0 : 1));
-    const variants = graded.map(x => x.entry);
-    variants[0].preferred = true;
-    return variants;
+    // 不再对直链发任何探测请求。那条地址是页面本次生成的时效票据，多打一次
+    // 就可能被站点判成重复取用，原生播放器随后再拉就是 403（Source error）。
+    // 直接按清晰度从高到低交给播放器，由它用第一条起播。
+    const origin = pageUrl.origin;
+    return candidates.map((entry, index) => ({
+      url: entry.url,
+      format: 'mp4',
+      quality: entry.quality,
+      label: entry.label,
+      headers: {Referer: page, Origin: origin},
+      ...(index === 0 ? {preferred: true} : {}),
+    }));
   },
 
   /* ---------------- VIDEO LIST ---------------- */
@@ -1042,14 +1121,12 @@ Park.register({
     try { pageUrl = new URL(source); }
     catch (_) { throw Park.error('UNSUPPORTED', '无法识别外部视频来源'); }
 
-    // Fapcat 页面源码的 flashvars.video_url 含动态 get_file 正片地址；
-    // 去除 function/0/ 包装前缀后直接交给 Hentai-Park 原生 MP4 播放器。
+    // Fapcat（KVS）：页面 flashvars 里带本次生成的 get_file 正片地址，直接交给
+    // 原生 MP4 播放器。取页面走原生 HTTP，避免播放器 JS 先把票消费掉。
     //
-    // 关键：规范规定「只有插件返回 UNSUPPORTED 时才会自动回退网页播放」，
-    // HTTP / NETWORK / CLOUDFLARE / PARSE / BLOCKED 都会直接把错误弹给用户。
-    // Fapcat 挂着 Cloudflare，原生 HTTP 拿不到挑战页以外的内容，因此这里
-    // 必须把解析失败统一降级成 UNSUPPORTED，交给 webVideo 的受控 WebView
-    // 去完成人机验证，才能保证视频一定能打开。
+    // 只有解析不出地址时才降级成 UNSUPPORTED —— 规范规定只有 UNSUPPORTED 会
+    // 自动回退网页播放，HTTP / PARSE / BLOCKED 都会直接把错误弹给用户，
+    // 那种情况用户什么都看不到，不如退到受控 WebView。
     if (pageUrl.protocol === 'https:' &&
         /^(?:www\.)?fapcat\.com$/i.test(pageUrl.hostname)) {
       try {
