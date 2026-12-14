@@ -5,9 +5,9 @@
     {
       "key": "tubegalore",
       "name": "Tubegalore",
-      "version": "0.1.7",
+      "version": "0.1.8",
       "minAppVersion": "0.13.6",
-      "description": "聚合视频站，支持热门、评分、分类与搜索",
+      "description": "聚合视频站，支持 Eporner 与 ABXXX 原生播放及其他来源网页播放",
       "file": "tubegalore.js",
       "apiVersion": 2
     }
