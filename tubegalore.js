@@ -1,11 +1,11 @@
 
 /*
  * Tubegalore HentaiPark source
- * Version: 0.2.9
+ * Version: 0.3.1
  * Native MP4 playback for Eporner / ABXXX / Fapcat。
- * Fapcat 用原生 HTTP 取页面（不跑播放器 JS）；首选档固定为站点自用的
- * video_url 原片。直链若被 Cloudflare 挑战（原生客户端无 Cookie，必失败），
- * 则自动改走 webVideo 网页播放，而不是弹 u10。
+ * 只做原生播放：不实现 webVideo，任何分支都不抛 UNSUPPORTED。
+ * 原生播放器取不到的源（Cloudflare 挑战、直链失效、未支持的上游）直接报
+ * 「该视频无法播放」，绝不回退到内嵌网页。
  */
 Park.register({
   i18n: {
@@ -58,7 +58,7 @@ Park.register({
 
   key: 'tubegalore',
   name: 'Tubegalore',
-  version: '0.2.9',
+  version: '0.3.1',
   minAppVersion: '0.13.6',
   type: 'video',
   category: 'adult',
@@ -311,7 +311,7 @@ Park.register({
       seen.add(url);
       const r = await this.http.request({
         url, method: 'HEAD', headers, mode: 'native',
-        followRedirects: false, timeout: 15000,
+        followRedirects: false, timeout: 8000,
       });
       if ([301, 302, 303, 307, 308].includes(r.status)) {
         url = this.upstreamUrl(this.responseHeader(r, 'location'), null, url, true);
@@ -328,20 +328,30 @@ Park.register({
   },
 
   async upstreamVariants(candidates, headers) {
-    const out = [], seen = new Set();
-    let failure;
+    const seen = new Set();
+    const list = [];
     for (const entry of candidates.slice(0, 8)) {
       if (seen.has(entry.url)) continue;
       seen.add(entry.url);
+      list.push(entry);
+    }
+    // 并发校验：各候选互不依赖，串行 HEAD 会让开播前白等 N 个网络来回。
+    const settled = await Promise.all(list.map(async entry => {
       try {
-        const media = await this.resolveUpstreamMedia(entry.url, headers);
-        if (media && !out.some(x => x.url === media.url)) {
-          const master = media.format === 'hls' && entry.format !== 'hls';
-          out.push({...entry, ...media, ...(master ? {quality: 0, label: 'HLS'} : {}), headers});
-        }
+        return {entry, media: await this.resolveUpstreamMedia(entry.url, headers)};
       } catch (e) {
         if (!['HTTP', 'NETWORK', 'TIMEOUT', 'NOT_FOUND'].includes(e.code)) throw e;
-        failure ||= e;
+        return {entry, error: e};
+      }
+    }));
+    const out = [];
+    let failure;
+    for (const item of settled) {
+      if (item.error) { failure ||= item.error; continue; }
+      const media = item.media;
+      if (media && !out.some(x => x.url === media.url)) {
+        const master = media.format === 'hls' && item.entry.format !== 'hls';
+        out.push({...item.entry, ...media, ...(master ? {quality: 0, label: 'HLS'} : {}), headers});
       }
     }
     if (!out.length && failure) throw failure;
@@ -554,7 +564,7 @@ Park.register({
     try {
       const native = await this.http.get(href, {
         mode: 'native',
-        timeout: 25000,
+        timeout: 12000,
         headers: {Accept: 'text/html,application/xhtml+xml'},
       });
       if (native && native.ok) body = String(native.body || '');
@@ -563,7 +573,7 @@ Park.register({
     try {
       const browser = await this.http.get(href, {
         mode: 'browser',
-        timeout: 30000,
+        timeout: 20000,
         headers: {Accept: 'text/html,application/xhtml+xml'},
       });
       if (browser && browser.ok) {
@@ -592,7 +602,7 @@ Park.register({
       }
     }
     if (!candidates.length) {
-      throw Park.error('PARSE', 'Fapcat 页面中未找到有效的 get_file 正片地址');
+      throw Park.error('PARSE', '该视频无法播放');
     }
 
     // 只给 Referer，不给 Origin。官方维护的 rule34video.js（同样是 Cloudflare +
@@ -600,34 +610,16 @@ Park.register({
     // Origin。原生校验层对任何非法头都是整条变体作废（Error::Unavailable），
     // 少一个头就少一个失败面。
     //
-    // ---- 为什么还要预检 ----
-    // 实测（用户住宅 IP，0.2.8 诊断版）：这个 get_file 直链会被 Cloudflare 拦，
-    // 应用返回「Cloudflare 验证：{host}」。而原生媒体客户端（park-media）
-    // 源码里没有任何 cookie 处理，永远拿不到 cf_clearance；规范也写明
-    // 'native' 是无凭据客户端。所以 CF 一旦挑战这条直链，原生播放就必失败。
-    //
-    // 因此这里用一次单字节 Range 探针做路由：
-    //   200 / 206  → 直链原生可取，照常原生播放
-    //   其他/抛错  → 改成抛 UNSUPPORTED，让应用自动回退 webVideo
-    //               （规范：网页播放器在独立临时会话内自行处理 CF 验证）
-    // 这样 CF 拦住的片子不会再变成 u10「视频加载失败」，而是无缝走网页播放。
-    let pick = -1;
-    for (let index = 0; index < candidates.length && index < 2; index++) {
-      if (await this.fapcatPlayable(candidates[index].url, page)) {
-        pick = index;
-        break;
-      }
-    }
-    if (pick < 0) {
-      throw Park.error('UNSUPPORTED', 'Fapcat 源站受 Cloudflare 保护，改用应用内网页播放');
+    // 只探「首选」这一档：get_file 的 Cloudflare 挑战按主机生效，同一视频的
+    // 备用档与首选同主机，探第二档不会改变结论，只会让开播前白白多等一个来回。
+    // 单字节 Range 一次就够：
+    //   200 / 206  → 直链原生可取，交给原生播放器（首选 = 站点自用的 video_url 原片）
+    //   其余/抛错  → 原生播不了，直接报「该视频无法播放」，绝不回退网页
+    if (!(await this.fapcatPlayable(candidates[0].url, page))) {
+      throw Park.error('PARSE', '该视频无法播放');
     }
 
-    // 探明可播的那档放首选，其余照旧跟在后面当备用。
-    const ordered = pick === 0
-      ? candidates
-      : [candidates[pick]].concat(candidates.filter((_, i) => i !== pick));
-
-    return ordered.map((entry, index) => ({
+    return candidates.map((entry, index) => ({
       url: entry.url,
       format: 'mp4',
       quality: entry.quality,
@@ -637,7 +629,7 @@ Park.register({
     }));
   },
 
-  // 预检直链能否被「无凭据原生客户端」真正取到。
+  // 预检直链能否被原生播放器真正取到。
   // 只认 200 / 206：Cloudflare 挑战页、403、404、405、超时一律判不可用。
   async fapcatPlayable(url, referer) {
     try {
@@ -647,7 +639,7 @@ Park.register({
         headers: {Referer: referer, Range: 'bytes=0-1'},
         mode: 'native',
         followRedirects: false,
-        timeout: 12000,
+        timeout: 8000,
       });
       const status = response && response.status;
       if (status !== 200 && status !== 206) return false;
@@ -1184,35 +1176,23 @@ Park.register({
     const source = this.payloadUrl(this.payloadOf(parts.l));
     let pageUrl;
     try { pageUrl = new URL(source); }
-    catch (_) { throw Park.error('UNSUPPORTED', '无法识别外部视频来源'); }
+    catch (_) { throw Park.error('PARSE', '该视频无法播放'); }
 
     // Fapcat（KVS）：页面 flashvars 里带本次生成的 get_file 正片地址，直接交给
-    // 原生 MP4 播放器。取页面走原生 HTTP，避免播放器 JS 先把票消费掉。
-    //
-    // 只有解析不出地址时才降级成 UNSUPPORTED —— 规范规定只有 UNSUPPORTED 会
-    // 自动回退网页播放，HTTP / PARSE / BLOCKED 都会直接把错误弹给用户，
-    // 那种情况用户什么都看不到，不如退到受控 WebView。
+    // 原生 MP4 播放器。这里不抛 UNSUPPORTED、插件也没有 webVideo，所以原生
+    // 取不到就只报错，绝不回退内嵌网页。
     if (pageUrl.protocol === 'https:' &&
         /^(?:www\.)?fapcat\.com$/i.test(pageUrl.hostname)) {
-      try {
-        return await this.fapcatVariants(pageUrl);
-      } catch (error) {
-        const code = error && error.code;
-        if (code === 'UNSUPPORTED') throw error;
-        if (['PARSE', 'BLOCKED', 'HTTP', 'NETWORK', 'TIMEOUT', 'CLOUDFLARE'].includes(code)) {
-          throw Park.error('UNSUPPORTED', '未找到可用的 MP4 视频源');
-        }
-        throw error;
-      }
+      return this.fapcatVariants(pageUrl);
     }
 
     // 官方 iXXX 插件已验证 ABXXX 使用 /api/videofile.php 返回真实 MP4 候选。
     if (pageUrl.protocol === 'https:' &&
         /^(?:www\.)?abxxx\.(?:tube|com)$/i.test(pageUrl.hostname)) {
       const videoId = /^\/(?:video|videos|embed)\/(\d+)(?:\/|$)/.exec(pageUrl.pathname)?.[1];
-      if (!videoId) throw Park.error('UNSUPPORTED', 'ABXXX 视频编号无效');
+      if (!videoId) throw Park.error('PARSE', '该视频无法播放');
       const variants = await this.videoFileVariants('https://abxxx.com', videoId);
-      if (!variants.length) throw Park.error('PARSE', 'ABXXX 未返回可验证的 MP4 播放地址');
+      if (!variants.length) throw Park.error('PARSE', '该视频无法播放');
       variants.sort((a, b) => b.quality - a.quality);
       variants[0].preferred = true;
       return variants;
@@ -1224,8 +1204,8 @@ Park.register({
       !/(^|\.)eporner\.com$/i.test(pageUrl.hostname)
     ) {
       throw Park.error(
-        'UNSUPPORTED',
-        '无法识别外部视频来源'
+        'PARSE',
+        '该视频无法播放'
       );
     }
 
@@ -1334,8 +1314,8 @@ Park.register({
 
     if (!mp4Sources || typeof mp4Sources !== 'object') {
       throw Park.error(
-        'UNSUPPORTED',
-        '未找到可用的 MP4 视频源'
+        'PARSE',
+        '该视频无法播放'
       );
     }
 
@@ -1385,8 +1365,8 @@ Park.register({
 
     if (!videos.length) {
       throw Park.error(
-        'UNSUPPORTED',
-        '未找到可用的 MP4 视频源'
+        'PARSE',
+        '该视频无法播放'
       );
     }
 
@@ -1395,173 +1375,4 @@ Park.register({
     return videos;
   },
 
-  /* ---------------- WEB PLAYER FALLBACK ---------------- */
-
-  async webVideo(id, episodeId) {
-    const parts = this.splitId(id);
-    if (!parts) throw Park.error('NOT_FOUND', '页面不存在');
-
-    const sourceValue = this.payloadUrl(this.payloadOf(parts.l));
-    let sourceUrl;
-    try { sourceUrl = new URL(sourceValue); }
-    catch (_) { throw Park.error('UNSUPPORTED', '无法识别外部视频来源'); }
-
-    // Fapcat is protected by Cloudflare. Native HTTP cannot execute its
-    // browser challenge; return the original page to HentaiPark WebView
-    // instead of treating the challenge response as a failed site parser.
-    if (/^(?:www\.)?fapcat\.com$/i.test(sourceUrl.hostname)) {
-      return {
-        url: sourceUrl.href,
-        navigationDomains: ['fapcat.com', 'www.fapcat.com'],
-        frameDomains: ['challenges.cloudflare.com'],
-      };
-    }
-    const out = this.outUrl(parts);
-    const candidates = [];
-    const navigationDomains = new Set();
-    let lastError = null;
-
-    const safePageUrl = (value, base) => {
-      if (typeof value !== 'string' || !value || value.length > 16384 ||
-          /[\x00-\x20\x7f\\]/.test(value)) return null;
-      try {
-        const u = new URL(value, base);
-        if (u.protocol !== 'https:' || u.username || u.password ||
-            (u.port && u.port !== '443') || !u.hostname ||
-            /^(?:localhost|.+\.localhost|.+\.local|.+\.internal|.+\.test|.+\.invalid)$/i.test(u.hostname) ||
-            /^\d{1,3}(?:\.\d{1,3}){3}$/.test(u.hostname) ||
-            u.hostname.includes(':')) return null;
-        const checked = Park.url.parse(u.href, u.origin, [u.hostname]);
-        return checked ? checked.href : null;
-      } catch (_) { return null; }
-    };
-
-    const addCandidate = (value, base) => {
-      const url = safePageUrl(String(value || '').trim(), base);
-      if (!url || candidates.includes(url)) return;
-      candidates.push(url);
-      try { navigationDomains.add(new URL(url).hostname); } catch (_) {}
-    };
-
-    const header = (response, name) => {
-      const headers = response && response.headers || {};
-      const key = Object.keys(headers).find(k => k.toLowerCase() === name.toLowerCase());
-      return key ? String(headers[key] || '') : '';
-    };
-
-    const redirectTarget = (body, doc) => {
-      const meta = doc.querySelector('meta[http-equiv]');
-      if (meta && /^refresh$/i.test(meta.getAttribute('http-equiv') || '')) {
-        const content = meta.getAttribute('content') || '';
-        const match = /url\s*=\s*['"]?([^'";]+)['"]?/i.exec(content);
-        if (match) return match[1].replace(/&amp;/g, '&').trim();
-      }
-      const patterns = [
-        /(?:window\.)?(?:top\.)?location(?:\.href)?\s*=\s*["']([^"']+)["']/i,
-        /(?:window\.)?location\.(?:replace|assign)\(\s*["']([^"']+)["']\s*\)/i,
-      ];
-      for (const pattern of patterns) {
-        const match = pattern.exec(body);
-        if (match) return match[1].replace(/&amp;/g, '&').trim();
-      }
-      return '';
-    };
-
-    // /out/ 使用原生 HTTP 读取 Location；followRedirects:false 不支持浏览器模式。
-    try {
-      const response = await this.http.get(out, {
-        mode: 'native',
-        timeout: 15000,
-        followRedirects: false,
-        headers: {Referer: this.BASE + '/'},
-      });
-      const location = header(response, 'location');
-      if ([301, 302, 303, 307, 308].includes(response.status) && location) {
-        addCandidate(location, out);
-      } else if (response.ok) {
-        const body = String(response.body || '');
-        const doc = Park.html.parse(body);
-        const target = redirectTarget(body, doc);
-        if (target) addCandidate(target, out);
-      } else {
-        lastError = Park.error('HTTP', 'Tubegalore 跳转请求失败', {status: response.status});
-      }
-    } catch (error) {
-      lastError = error;
-    }
-
-    // /out/ 不能解析跳转时，回退到 ID 中编码的原始来源页。
-    addCandidate(sourceValue, out);
-
-    for (const initial of candidates.slice(0, 2)) {
-      let current = initial;
-      const visited = new Set();
-      for (let hop = 0; hop < 4; hop++) {
-        if (!current || visited.has(current)) break;
-        visited.add(current);
-        try {
-          const response = await this.http.get(current, {
-            mode: 'native',
-            timeout: 15000,
-            followRedirects: false,
-            headers: {Referer: out},
-          });
-          const location = header(response, 'location');
-          if ([301, 302, 303, 307, 308].includes(response.status)) {
-            const next = safePageUrl(location, current);
-            if (!next) throw Park.error('BLOCKED', '外部播放器跳转地址不安全');
-            current = next;
-            navigationDomains.add(new URL(current).hostname);
-            continue;
-          }
-          if (response.status === 404 || response.status === 410) {
-            throw Park.error('NOT_FOUND', '外部视频页面不存在');
-          }
-          if (!response.ok) {
-            throw Park.error('HTTP', '外部播放器页面请求失败', {status: response.status});
-          }
-          const body = String(response.body || '');
-          if (body.length > 4 * 1024 * 1024) {
-            throw Park.error('PARSE', '外部播放器页面过大');
-          }
-          const finalUrl = safePageUrl(response.url || current, current) || current;
-          navigationDomains.add(new URL(finalUrl).hostname);
-          const doc = Park.html.parse(body);
-
-          // 上游有时在中间页用 JS/Meta 再跳一次，继续解析，避免把过渡页当播放器页。
-          const target = redirectTarget(body, doc);
-          if (target) {
-            const next = safePageUrl(target, finalUrl);
-            if (next && !visited.has(next)) {
-              current = next;
-              navigationDomains.add(new URL(next).hostname);
-              continue;
-            }
-          }
-
-          const frameDomains = new Set();
-          for (const frame of doc.querySelectorAll('iframe[src], iframe[data-src], iframe[data-lazy-src]')) {
-            const src = frame.getAttribute('src') ||
-              frame.getAttribute('data-src') ||
-              frame.getAttribute('data-lazy-src') || '';
-            const frameUrl = safePageUrl(src, finalUrl);
-            if (frameUrl) frameDomains.add(new URL(frameUrl).hostname);
-          }
-          // 也读取播放器常见的 video/source 直连；它们只用于诊断候选，
-          // 不将媒体直链误作网页主框架或 iframe 权限。
-          return {
-            url: finalUrl,
-            navigationDomains: Array.from(navigationDomains),
-            frameDomains: Array.from(frameDomains),
-          };
-        } catch (error) {
-          lastError = error;
-          break;
-        }
-      }
-    }
-
-    if (lastError) throw lastError;
-    throw Park.error('PARSE', '无法取得上游播放器页面；请检查该视频来源是否仍有效');
-  },
 });
