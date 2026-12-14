@@ -1,9 +1,9 @@
 
 /*
  * Tubegalore HentaiPark source
- * Version: 0.2.3
+ * Version: 0.2.4
  * Native MP4 playback for Eporner / ABXXX / Fapcat。
- * Fapcat 原生解析失败时抛 UNSUPPORTED，由应用自动回退到 webVideo 受控网页播放。
+ * Fapcat 直链先经无凭据 HEAD 校验，验不过即降级为网页播放，避免「视频加载失败」。
  */
 Park.register({
   i18n: {
@@ -56,7 +56,7 @@ Park.register({
 
   key: 'tubegalore',
   name: 'Tubegalore',
-  version: '0.2.3',
+  version: '0.2.4',
   minAppVersion: '0.13.6',
   type: 'video',
   category: 'adult',
@@ -459,14 +459,24 @@ Park.register({
     if (!mediaUrls.length) {
       throw Park.error('PARSE', 'Fapcat 页面中未找到有效的 get_file 正片地址');
     }
-    return mediaUrls.map((url, index) => ({
-      url,
-      format: 'mp4',
-      quality: 0,
-      label: index === 0 ? 'MP4 原画' : 'MP4 备用',
-      ...(index === 0 ? {preferred: true} : {}),
-      headers: {Referer: actual.href},
-    }));
+
+    // HentaiPark 的原生媒体客户端是无凭据的独立客户端（不读站点 Cookie），
+    // 部分 get_file 会直接 403，界面上就显示「视频加载失败」。所以先把
+    // 直链验一遍：HEAD 拿 Content-Type，必须真的是 video/mp4 才交出去。
+    // 验不过就抛 PARSE，由 videos() 转成 UNSUPPORTED，回退到带会话的网页播放。
+    const variants = await this.upstreamVariants(
+      mediaUrls.map((url, index) => ({
+        url,
+        quality: 0,
+        label: index === 0 ? 'MP4 原画' : 'MP4 备用',
+      })),
+      {Referer: actual.href}
+    );
+    if (!variants.length) {
+      throw Park.error('PARSE', 'Fapcat 直链无法直接播放');
+    }
+    variants[0].preferred = true;
+    return variants;
   },
 
   /* ---------------- VIDEO LIST ---------------- */
