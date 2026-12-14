@@ -1,7 +1,8 @@
 
-/* Tubegalore 站点插件
- * 列表、搜索、分类、演员页都解析 div.card 卡片；作品 ID 使用 /out/ 地址里的 l 载荷和 c 令牌。
- * 播放时优先解析 l 载荷中的外部地址；失败时回退读取 /out/ 跳转并探测最终播放页。
+/*
+ * Tubegalore HentaiPark source
+ * Version: 0.1.3
+ * Native MP4 playback for Eporner sources.
  */
 Park.register({
   i18n: {
@@ -16,33 +17,27 @@ Park.register({
       '筛选参数无效': '篩選參數無效',
       '视频列表地址无效': '影片列表位址無效',
       '未找到视频分类': '找不到影片分類',
+      '无法识别外部视频来源': '無法識別外部影片來源',
+      '未找到可用的 MP4 视频源': '找不到可用的 MP4 影片來源',
+      '无法解析外部视频信息': '無法解析外部影片資訊',
     },
     ja: {
-      '聚合成人视频站，支持热门、评分、分类与搜索': 'アグリゲート型成人動画サイト。人気・評価・カテゴリ・検索に対応',
+      '聚合成人视频站，支持热门、评分、分类与搜索': '人気・評価・カテゴリ・検索に対応する動画サイト',
       '按关键词搜索视频': 'キーワードで動画を検索',
       '页面不存在': 'ページが見つかりません',
-      '站点请求失败': 'サイトへのリクエストが失敗しました',
+      '站点请求失败': 'サイトへのリクエストに失敗しました',
       '视频列表解析失败': '動画リストの解析に失敗しました',
       '播放地址解析失败': '再生アドレスの解析に失敗しました',
       '视频分类无效': '動画カテゴリが無効です',
       '筛选参数无效': 'フィルタパラメータが無効です',
       '视频列表地址无效': '動画リストのアドレスが無効です',
       '未找到视频分类': '動画カテゴリが見つかりません',
-    },
-    ko: {
-      '聚合成人视频站，支持热门、评分、分类与搜索': '애그리게이션 성인 동영상 사이트. 인기, 평점, 분류, 검색 지원',
-      '按关键词搜索视频': '키워드로 동영상을 검색',
-      '页面不存在': '페이지가 없습니다',
-      '站点请求失败': '사이트 요청 실패',
-      '视频列表解析失败': '동영상 목록 분석 실패',
-      '播放地址解析失败': '재생 주소 분석 실패',
-      '视频分类无效': '동영상 분류가 잘못되었습니다',
-      '筛选参数无效': '필터 매개변수가 잘못되었습니다',
-      '视频列表地址无效': '동영상 목록 주소가 잘못되었습니다',
-      '未找到视频分类': '동영상 카테고리를 찾을 수 없습니다',
+      '无法识别外部视频来源': '外部動画ソースを識別できません',
+      '未找到可用的 MP4 视频源': '利用可能な MP4 ソースが見つかりません',
+      '无法解析外部视频信息': '外部動画情報を解析できません',
     },
     en: {
-      '聚合成人视频站，支持热门、评分、分类与搜索': 'Aggregated adult video site with popular, rating, category and search feeds',
+      '聚合成人视频站，支持热门、评分、分类与搜索': 'Aggregated video site with popular, rating, categories and search',
       '按关键词搜索视频': 'Search videos by keyword',
       '页面不存在': 'Page not found',
       '站点请求失败': 'Site request failed',
@@ -52,60 +47,46 @@ Park.register({
       '筛选参数无效': 'Invalid filter parameter',
       '视频列表地址无效': 'Invalid video list URL',
       '未找到视频分类': 'No video categories found',
-    },
-    es: {
-      '聚合成人视频站，支持热门、评分、分类与搜索': 'Sitio agregado de vídeos para adultos con popular, valoración, categorías y búsqueda',
-      '按关键词搜索视频': 'Buscar vídeos por palabra clave',
-      '页面不存在': 'Página no encontrada',
-      '站点请求失败': 'La solicitud al sitio falló',
-      '视频列表解析失败': 'Error al analizar la lista de vídeos',
-      '播放地址解析失败': 'Error al resolver la dirección de reproducción',
-      '视频分类无效': 'Categoría de vídeo no válida',
-      '筛选参数无效': 'Parámetro de filtro no válido',
-      '视频列表地址无效': 'Dirección de la lista de vídeos no válida',
-      '未找到视频分类': 'No se encontraron categorías de vídeos',
-    },
-    ru: {
-      '聚合成人视频站，支持热门、评分、分类与搜索': 'Агрегатор взрослых видео: популярное, рейтинг, категории и поиск',
-      '按关键词搜索视频': 'Поиск видео по ключевому слову',
-      '页面不存在': 'Страница не найдена',
-      '站点请求失败': 'Не удалось выполнить запрос к сайту',
-      '视频列表解析失败': 'Не удалось разобрать список видео',
-      '播放地址解析失败': 'Не удалось разобрать адрес воспроизведения',
-      '视频分类无效': 'Недопустимая категория видео',
-      '筛选参数无效': 'Недопустимый параметр фильтра',
-      '视频列表地址无效': 'Неверный адрес списка видео',
-      '未找到视频分类': 'Категории видео не найдены',
-    },
-    ar: {
-      '聚合成人视频站，支持热门、评分、分类与搜索': 'موقع تجميعي لأفلام البالغين مع الرائج والتقييم والفئات والبحث',
-      '按关键词搜索视频': 'ابحث عن مقاطع الفيديو بكلمة مفتاحية',
-      '页面不存在': 'الصفحة غير موجودة',
-      '站点请求失败': 'فشل طلب الموقع',
-      '视频列表解析失败': 'تعذر تحليل قائمة الفيديو',
-      '播放地址解析失败': 'تعذر تحليل عنوان التشغيل',
-      '视频分类无效': 'فئة فيديو غير صالحة',
-      '筛选参数无效': 'معامل تصفية غير صالح',
-      '视频列表地址无效': 'عنوان قائمة الفيديو غير صالح',
-      '未找到视频分类': 'لم يتم العثور على فئات الفيديو',
+      '无法识别外部视频来源': 'Unsupported external video source',
+      '未找到可用的 MP4 视频源': 'No usable MP4 source was found',
+      '无法解析外部视频信息': 'Unable to parse external video information',
     },
   },
 
   key: 'tubegalore',
   name: 'Tubegalore',
-  version: '0.1.3',
+  version: '0.1.4',
   minAppVersion: '0.13.6',
   type: 'video',
   category: 'adult',
   color: '#E05A8A',
   description: '聚合成人视频站，支持热门、评分、分类与搜索',
   homepage: 'https://www.tubegalore.com',
-  domains: ['tubegalore.com'],
+  domains: ['tubegalore.com', 'eporner.com'],
   language: 'zh',
-  network: { mode: 'auto', origin: 'https://www.tubegalore.com', vpnHint: true },
-  imageHeaders: { Referer: 'https://www.tubegalore.com/' },
+
+  network: {
+    mode: 'auto',
+    origin: 'https://www.tubegalore.com',
+    vpnHint: true,
+  },
+
+  imageHeaders: {
+    Referer: 'https://www.tubegalore.com/',
+  },
+
+  media: {
+    mode: 'native',
+    origin: 'https://www.tubegalore.com',
+    referrerDomains: ['eporner.com'],
+  },
+
   idPattern: '^[^~]+~[0-9a-f]{16}$',
+
+  idExample: '3AASE84gJ0mJq211ZkVIeFRwRWhLAtl3aHR0cHM6Ly93d3cuZXBvcm5lci5jb20vdmlkZW8tanVpemhIMG1XS2YvamFwYW5lc2UtYW1hdGV1ci1tYWlkLWNvc3BsYXkta3V6dS8/dHJ4PTEyMjc3MzUyOTBhZWU2OTRiODE0NzNhMjU2YmVhMTI0MjA3MTLNAXuidGMBO6dwb3B1bGFyAdkweyJhbGwiOiIiLCJvcmllbnRhdGlvbiI6InN0cmFpZ2h0IiwicHJpY2luZyI6IiJ9wM5rH5cJwM0BRKRrdXp12T1beyIxIjoiNHVZZEVXdlZOSEYifSx7IjIiOiJPM3JlbmRtQjNFOSJ9LHsiMyI6IkFrZFdqVEZ6TlhSIn1d~47fa5e0460a1f72b',
+
   defaultFeed: 'popular',
+
   feeds: [
     { key: 'popular', label: '热门视频' },
     { key: 'rating', label: '顶级评分' },
@@ -123,7 +104,9 @@ Park.register({
       }],
     },
   ],
+
   searchHint: '按关键词搜索视频',
+
   searchFilters: [
     {
       key: 'order_by',
@@ -181,93 +164,148 @@ Park.register({
 
   BASE: 'https://www.tubegalore.com',
   PAGE_SIZE: 120,
+
   ORDER_BY: ['', 'popular', 'date', 'duration', 'rating'],
   DURATIONS: ['', '60', '300', '600', '1200', '1800', '3600', '0-600', '0-1200'],
   QUALITIES: ['', 'hd', '4k'],
   PUBLISH_DATES: ['', '1D', '2D', '7D', '1M', '3M', '1Y'],
 
-  // HTTP 与通用解析
+  /* ---------------- HTTP ---------------- */
+
   async getPage(url) {
-    const r = await this.http.get(url, { timeout: 30000 });
-    if (r.status === 404) throw Park.error('NOT_FOUND', '页面不存在');
-    if (!r.ok) {
+    const res = await this.http.get(url, {
+      timeout: 30000,
+    });
+
+    if (res.status === 404) {
+      throw Park.error('NOT_FOUND', '页面不存在');
+    }
+
+    if (!res.ok) {
       throw Park.error('HTTP', '站点请求失败', {
-        status: r.status,
-        url: r.url || url,
+        status: res.status,
       });
     }
-    const final = Park.url.response(this, r, url);
-    return { doc: Park.html.parse(r.body), url: (final && final.href) || url };
+
+    const finalUrl = Park.url.response(this, res, url);
+
+    return {
+      doc: Park.html.parse(res.body),
+      url: (finalUrl && finalUrl.href) || url,
+    };
   },
+
+  /* ---------------- ID ---------------- */
 
   splitId(value) {
-    const m = /^([^~]+)~([0-9a-f]{16})$/.exec(String(value || ''));
-    return m ? { l: m[1], c: m[2] } : null;
+    const match = /^([^~]+)~([0-9a-f]{16})$/.exec(
+      String(value || '')
+    );
+
+    return match
+      ? { l: match[1], c: match[2] }
+      : null;
   },
 
-  payloadOf(l) {
-    let s;
+  payloadOf(value) {
+    let text = String(value || '');
+
     try {
-      s = decodeURIComponent(l);
-    } catch (_) {
-      s = l;
+      text = decodeURIComponent(text);
+    } catch (_) {}
+
+    text = text.replace(/-/g, '+').replace(/_/g, '/');
+
+    while (text.length % 4) {
+      text += '=';
     }
-    s = s.replace(/-/g, '+').replace(/_/g, '/');
-    while (s.length % 4) s += '=';
+
     try {
-      return atob(s);
+      return atob(text);
     } catch (_) {
       return '';
     }
   },
 
-  payloadUrl(bin) {
-    const m = /https?:\/\/[A-Za-z0-9\-_.~:/?#\[\]@!\$&'()*+,;=%]+/.exec(bin);
-    return m ? m[0] : '';
+  payloadUrl(binary) {
+    const match =
+      /https?:\/\/[A-Za-z0-9\-_.~:/?#\[\]@!\$&'()*+,;=%]+/
+        .exec(String(binary || ''));
+
+    return match ? match[0] : '';
   },
 
-  payloadPid(bin) {
-    const m = /\xAB([A-Za-z0-9]{11})\x02/.exec(bin);
-    return m ? m[1] : '';
+  payloadPid(binary) {
+    const match = /\xAB([A-Za-z0-9]{11})\x02/.exec(
+      String(binary || '')
+    );
+
+    return match ? match[1] : '';
   },
 
   thumbUrl(pid) {
-    return 'https://c3.ttcache.com/thumbnail/' + pid + '/288x162/0.jpg';
+    return 'https://c3.ttcache.com/thumbnail/' +
+      pid + '/288x162/0.jpg';
   },
 
   outUrl(parts) {
-    return this.BASE + '/out/?l=' + parts.l + '&c=' + parts.c + '&v=3&';
+    return this.BASE + '/out/?l=' + parts.l +
+      '&c=' + parts.c + '&v=3&';
   },
+
+  /* ---------------- VIDEO LIST ---------------- */
 
   cards(doc) {
     const items = [];
     const seen = new Set();
 
-    for (const card of doc.querySelectorAll('div.card[data-public-id]')) {
-      const pid = (card.getAttribute('data-public-id') || '').trim();
+    for (const card of doc.querySelectorAll(
+      'div.card[data-public-id]'
+    )) {
+      const pid = (
+        card.getAttribute('data-public-id') || ''
+      ).trim();
+
       const link = card.querySelector('a.item-link[href]');
+
       if (!link) continue;
 
       const href = link.getAttribute('href') || '';
       const lm = /[?&]l=([^&#]+)/.exec(href);
       const cm = /[?&]c=([^&#]+)/.exec(href);
+
       if (!lm || !cm) continue;
 
       const parts = this.splitId(lm[1] + '~' + cm[1]);
+
       if (!parts) continue;
 
       const id = parts.l + '~' + parts.c;
+
       if (seen.has(id)) continue;
+
       seen.add(id);
 
-      const img = card.querySelector('img.item-image[src]');
-      let cover = img ? (img.getAttribute('src') || '') : '';
-      if (!/^https:\/\//.test(cover)) {
+      const image = card.querySelector(
+        'img.item-image[src]'
+      );
+
+      let cover = image
+        ? (image.getAttribute('src') || '')
+        : '';
+
+      if (cover && cover.startsWith('//')) {
+        cover = 'https:' + cover;
+      }
+
+      if (!/^https:\/\//i.test(cover)) {
         cover = pid ? this.thumbUrl(pid) : '';
       }
 
-      const title = (link.getAttribute('title') || '').trim() ||
-        '视频 ' + (pid || parts.l.slice(0, 8));
+      const title =
+        (link.getAttribute('title') || '').trim() ||
+        ('视频 ' + (pid || parts.l.slice(0, 8)));
+
       const item = {
         id,
         title,
@@ -275,26 +313,40 @@ Park.register({
         coverAspect: 16 / 9,
       };
 
-      for (const badge of card.querySelectorAll('.item-meta-container .badge')) {
-        const t = (Park.html.text(badge) || '').trim();
-        if (/^\d{1,2}:\d{2}(?::\d{2})?$/.test(t)) {
-          item.duration = t;
+      for (const badge of card.querySelectorAll(
+        '.item-meta-container .badge'
+      )) {
+        const duration = (
+          Park.html.text(badge) || ''
+        ).trim();
+
+        if (/^\d{1,2}:\d{2}(?::\d{2})?$/.test(duration)) {
+          item.duration = duration;
           break;
         }
       }
 
       const score = card.querySelector('.item-score');
+
       if (score) {
-        const sm = /(\d{1,3})\s*%/.exec(Park.html.text(score) || '');
+        const sm = /(\d{1,3})\s*%/.exec(
+          Park.html.text(score) || ''
+        );
+
         if (sm && Number(sm[1]) <= 100) {
-          item.rating = Math.round(Number(sm[1]) * 5) / 100;
+          item.rating =
+            Math.round(Number(sm[1]) * 5) / 100;
         }
       }
 
       const source = card.querySelector('a.item-source');
+
       if (source) {
-        const t = (Park.html.text(source) || '').trim();
-        if (t) item.uploader = t;
+        const uploader = (
+          Park.html.text(source) || ''
+        ).trim();
+
+        if (uploader) item.uploader = uploader;
       }
 
       items.push(item);
@@ -304,61 +356,93 @@ Park.register({
   },
 
   validCursor(cursor, base) {
-    if (typeof cursor !== 'string' || !cursor) return false;
+    if (typeof cursor !== 'string' || !cursor) {
+      return false;
+    }
 
-    let u;
+    let url;
+
     try {
-      u = new URL(cursor, base);
+      url = new URL(cursor, base);
     } catch (_) {
       return false;
     }
 
-    if (!Park.url.site(this, u.href)) return false;
+    if (!Park.url.site(this, url.href)) {
+      return false;
+    }
 
-    const strip = (p) => p.replace(/^\/zh(?=\/)/, '').replace(/\/+$/, '');
-    return strip(u.pathname) === strip(new URL(base, this.BASE).pathname);
+    const strip = (path) =>
+      path.replace(/^\/zh(?=\/)/, '').replace(/\/+$/, '');
+
+    return strip(url.pathname) ===
+      strip(new URL(base, this.BASE).pathname);
   },
 
   async list(base, req) {
     req = req || {};
-    const page = Math.max(1, Math.floor(Number(req.page) || 1));
+
+    const page = Math.max(
+      1,
+      Math.floor(Number(req.page) || 1)
+    );
+
     let url = base;
 
     if (req.cursor && this.validCursor(req.cursor, base)) {
       url = req.cursor;
     } else if (page > 1) {
-      const u = new URL(base);
-      u.searchParams.set('page', String(page));
-      url = u.href;
+      const pageUrl = new URL(base);
+
+      pageUrl.searchParams.set('page', String(page));
+
+      url = pageUrl.href;
     }
 
-    const { doc, url: finalUrl } = await this.getPage(url);
-    const items = this.cards(doc);
+    const result = await this.getPage(url);
+    const items = this.cards(result.doc);
+
     let cursor = '';
 
-    const next = doc.querySelector('link[rel="next"]') ||
-      doc.querySelector('a[rel="next"]');
+    const next =
+      result.doc.querySelector('link[rel="next"]') ||
+      result.doc.querySelector('a[rel="next"]');
 
     if (next) {
       const href = next.getAttribute('href') || '';
-      let u = null;
+
+      let nextUrl = null;
 
       try {
-        u = href ? new URL(href, this.BASE) : null;
-      } catch (_) {
-        u = null;
-      }
+        nextUrl = href
+          ? new URL(href, this.BASE)
+          : null;
+      } catch (_) {}
 
-      if (u && Park.url.site(this, u.href)) {
-        const np = Number(u.searchParams.get('page') || 1);
-        const cur = Number(new URL(finalUrl).searchParams.get('page') || 1);
-        if (np > cur) cursor = u.href;
+      if (nextUrl && Park.url.site(this, nextUrl.href)) {
+        const nextPage = Number(
+          nextUrl.searchParams.get('page') || 1
+        );
+
+        const currentPage = Number(
+          new URL(result.url).searchParams.get('page') || 1
+        );
+
+        if (nextPage > currentPage) {
+          cursor = nextUrl.href;
+        }
       }
     }
 
-    const hasNext = !!cursor || items.length >= this.PAGE_SIZE;
-    return { items, page, hasNext, ...(cursor ? { cursor } : {}) };
+    return {
+      items,
+      page,
+      hasNext: !!cursor || items.length >= this.PAGE_SIZE,
+      ...(cursor ? { cursor } : {}),
+    };
   },
+
+  /* ---------------- FEEDS ---------------- */
 
   async feed(key, req) {
     req = req || {};
@@ -369,15 +453,24 @@ Park.register({
       new: this.BASE + '/zh/new',
     }[key];
 
-    if (base) return this.list(base, req);
+    if (base) {
+      return this.list(base, req);
+    }
 
     if (key === 'categories') {
-      const category = req.options &&
+      const category =
+        req.options &&
         typeof req.options.category === 'string'
-        ? req.options.category.trim()
-        : '';
+          ? req.options.category.trim()
+          : '';
 
-      if (!category) return this.list(this.BASE + '/zh/popular', req);
+      if (!category) {
+        return this.list(
+          this.BASE + '/zh/popular',
+          req
+        );
+      }
+
       if (!/^\/zh\/c\/[a-z0-9-]+$/.test(category)) {
         throw Park.error('CONFIG', '视频分类无效');
       }
@@ -398,85 +491,134 @@ Park.register({
       return [];
     }
 
-    const { doc } = await this.getPage(this.BASE + '/zh/popular');
-    const out = [];
+    const result = await this.getPage(
+      this.BASE + '/zh/popular'
+    );
+
+    const options = [];
     const seen = new Set();
 
-    for (const link of doc.querySelectorAll('a[href]')) {
-      const m = /^(?:\/zh)?\/c\/([a-z0-9-]+)\/?$/.exec(
-        link.getAttribute('href') || ''
-      );
+    for (const link of result.doc.querySelectorAll('a[href]')) {
+      const match =
+        /^(?:\/zh)?\/c\/([a-z0-9-]+)\/?$/.exec(
+          link.getAttribute('href') || ''
+        );
 
-      if (!m || seen.has(m[1])) continue;
-      seen.add(m[1]);
+      if (!match || seen.has(match[1])) continue;
 
-      const label = (Park.html.text(link) || '')
-        .replace(/\s*[\d.,]+\s*[kmb万亿]?\s*$/i, '')
-        .trim();
+      seen.add(match[1]);
 
-      out.push({
-        value: '/zh/c/' + m[1],
-        label: (label || m[1]).slice(0, 60),
+      const label = (
+        Park.html.text(link) || ''
+      ).replace(
+        /\s*[\d.,]+\s*[kmb万亿]?\s*$/i,
+        ''
+      ).trim();
+
+      options.push({
+        value: '/zh/c/' + match[1],
+        label: (label || match[1]).slice(0, 60),
       });
 
-      if (out.length >= 500) break;
+      if (options.length >= 500) break;
     }
 
-    if (!out.length) throw Park.error('PARSE', '未找到视频分类');
-    return [{ value: '', label: '全部' }, ...out];
+    if (!options.length) {
+      throw Park.error('PARSE', '未找到视频分类');
+    }
+
+    return [
+      { value: '', label: '全部' },
+      ...options,
+    ];
   },
+
+  /* ---------------- SEARCH ---------------- */
 
   async search(req) {
     req = req || {};
-    const keyword = String(req.keyword || '').trim();
-    if (!keyword) return { items: [], page: 1, hasNext: false };
 
-    const filters = req.filters && typeof req.filters === 'object'
-      ? req.filters
-      : {};
+    const keyword = String(req.keyword || '').trim();
+
+    if (!keyword) {
+      return {
+        items: [],
+        page: 1,
+        hasNext: false,
+      };
+    }
+
+    const filters =
+      req.filters && typeof req.filters === 'object'
+        ? req.filters
+        : {};
 
     const pick = (key, allowed) => {
-      const v = filters[key] == null ? '' : String(filters[key]);
-      if (v && !allowed.includes(v)) {
+      const value = filters[key] == null
+        ? ''
+        : String(filters[key]);
+
+      if (value && !allowed.includes(value)) {
         throw Park.error('CONFIG', '筛选参数无效');
       }
-      return v;
+
+      return value;
     };
 
-    const qs = new URLSearchParams();
+    const query = new URLSearchParams();
+
     const orderBy = pick('order_by', this.ORDER_BY);
     const duration = pick('duration', this.DURATIONS);
     const quality = pick('quality', this.QUALITIES);
-    const publishDate = pick('publish_date', this.PUBLISH_DATES);
+    const publishDate = pick(
+      'publish_date',
+      this.PUBLISH_DATES
+    );
 
-    if (orderBy) qs.set('filter[order_by]', orderBy);
-    if (duration) qs.set('filter[duration]', duration);
-    if (quality) qs.set('filter[quality]', quality);
-    if (publishDate) {
-      qs.set('filter[advertiser_publish_date]', publishDate);
+    if (orderBy) {
+      query.set('filter[order_by]', orderBy);
     }
 
-    let base = this.BASE + '/zh/search/a/' + encodeURIComponent(keyword);
-    const query = qs.toString();
-    if (query) base += '?' + query;
+    if (duration) {
+      query.set('filter[duration]', duration);
+    }
+
+    if (quality) {
+      query.set('filter[quality]', quality);
+    }
+
+    if (publishDate) {
+      query.set(
+        'filter[advertiser_publish_date]',
+        publishDate
+      );
+    }
+
+    let base =
+      this.BASE + '/zh/search/a/' +
+      encodeURIComponent(keyword);
+
+    if (query.toString()) {
+      base += '?' + query.toString();
+    }
 
     return this.list(base, req);
   },
 
   contentBase(value) {
-    let u;
+    let url;
 
     try {
-      u = new URL(String(value || ''));
+      url = new URL(String(value || ''));
     } catch (_) {
       throw Park.error('CONFIG', '视频列表地址无效');
     }
 
-    if (!Park.url.site(this, u.href)) {
+    if (!Park.url.site(this, url.href)) {
       throw Park.error('CONFIG', '视频列表地址无效');
     }
 
-    const path = u.pathname.replace(/\/+$/, '');
+    const path = url.pathname.replace(/\/+$/, '');
 
     if (/^(?:\/zh)?\/(popular|rating|new)$/.test(path)) {
       return this.BASE + path;
@@ -487,38 +629,47 @@ Park.register({
     }
 
     if (/^(?:\/zh)?\/search\/(a\/)?[^/]+$/.test(path)) {
-      return u.href;
+      return url.href;
     }
 
     throw Park.error('CONFIG', '视频列表地址无效');
   },
 
   async searchLink(value, req) {
-    return this.list(this.contentBase(value), req || {});
+    return this.list(
+      this.contentBase(value),
+      req || {}
+    );
   },
 
   async resolveContentLink(value) {
-    let u;
+    let url;
 
     try {
-      u = new URL(String(value || ''));
+      url = new URL(String(value || ''));
     } catch (_) {
       return null;
     }
 
-    if (!Park.url.site(this, u.href)) return null;
-    const path = u.pathname.replace(/\/+$/, '');
+    if (!Park.url.site(this, url.href)) {
+      return null;
+    }
+
+    const path = url.pathname.replace(/\/+$/, '');
 
     if (/^\/out$/.test(path)) {
-      const lm = /[?&]l=([^&#]+)/.exec(u.search || '');
-      const cm = /[?&]c=([^&#]+)/.exec(u.search || '');
+      const lm = /[?&]l=([^&#]+)/.exec(url.search || '');
+      const cm = /[?&]c=([^&#]+)/.exec(url.search || '');
 
       if (
         lm &&
         cm &&
         this.splitId(lm[1] + '~' + cm[1])
       ) {
-        return { type: 'work', id: lm[1] + '~' + cm[1] };
+        return {
+          type: 'work',
+          id: lm[1] + '~' + cm[1],
+        };
       }
 
       return null;
@@ -529,55 +680,67 @@ Park.register({
       /^(?:\/zh)?\/(c|pornstar|source)\/[^/]+$/.test(path) ||
       /^(?:\/zh)?\/search\/(a\/)?[^/]+$/.test(path)
     ) {
-      return { type: 'search', url: u.href };
+      return {
+        type: 'search',
+        url: url.href,
+      };
     }
 
     return null;
   },
 
+  /* ---------------- DETAIL ---------------- */
+
   async detail(id, preview) {
     const value = String(id || '');
     const parts = this.splitId(value);
-    if (!parts) throw Park.error('NOT_FOUND', '页面不存在');
 
-    const pv = preview &&
+    if (!parts) {
+      throw Park.error('NOT_FOUND', '页面不存在');
+    }
+
+    const item =
+      preview &&
       preview.id === value &&
       (!preview.source || preview.source === this.key)
-      ? preview
-      : null;
+        ? preview
+        : null;
 
-    const bin = this.payloadOf(parts.l);
-    const pid = this.payloadPid(bin);
+    const binary = this.payloadOf(parts.l);
+    const pid = this.payloadPid(binary);
+    const sourceUrl = this.payloadUrl(binary);
+
     let title = '';
-    const target = this.payloadUrl(bin);
 
-    if (target) {
+    if (sourceUrl) {
       try {
-        const seg = new URL(target).pathname.split('/').filter(Boolean).pop() || '';
-        title = seg
+        const pathParts =
+          new URL(sourceUrl).pathname.split('/').filter(Boolean);
+
+        title = (pathParts[pathParts.length - 1] || '')
           .replace(/^video-/, '')
           .replace(/[-_+]+/g, ' ')
           .replace(/\s+/g, ' ')
           .trim();
-      } catch (_) {
-        title = '';
-      }
+      } catch (_) {}
     }
 
-    const pvTitle = pv && typeof pv.title === 'string'
-      ? pv.title.trim()
-      : '';
+    const previewTitle =
+      item && typeof item.title === 'string'
+        ? item.title.trim()
+        : '';
 
-    const pvCover = pv &&
-      typeof pv.cover === 'string' &&
-      /^https:\/\//.test(pv.cover)
-      ? pv.cover
-      : '';
+    const previewCover =
+      item &&
+      typeof item.cover === 'string' &&
+      /^https:\/\//i.test(item.cover)
+        ? item.cover
+        : '';
 
     return {
       id: value,
-      title: pvTitle || title || 'Tubegalore 视频',
-      cover: pvCover || (pid ? this.thumbUrl(pid) : ''),
+      title: previewTitle || title || 'Tubegalore 视频',
+      cover: previewCover || (pid ? this.thumbUrl(pid) : ''),
       coverAspect: 16 / 9,
       url: this.outUrl(parts),
       authors: [],
@@ -587,97 +750,351 @@ Park.register({
     };
   },
 
-  async webVideo(id) {
+  /* ---------------- EPORNER NATIVE VIDEO ---------------- */
+
+  epornerHash(hex) {
+    if (!/^[0-9a-f]{32}$/i.test(hex)) {
+      return '';
+    }
+
+    let result = '';
+
+    for (let index = 0; index < 32; index += 8) {
+      result += parseInt(
+        hex.slice(index, index + 8),
+        16
+      ).toString(36);
+    }
+
+    return result;
+  },
+
+  async videos(id, episodeId) {
     const parts = this.splitId(id);
-    if (!parts) throw Park.error('NOT_FOUND', '页面不存在');
 
-    const out = this.outUrl(parts);
-    const candidates = [];
+    if (!parts) {
+      throw Park.error('NOT_FOUND', '页面不存在');
+    }
 
-    const pushCandidate = (raw, base) => {
-      try {
-        const u = Park.url.parse(String(raw || ''), base);
-        if (
-          u &&
-          /^https:\/\//.test(u.href) &&
-          !candidates.includes(u.href)
-        ) {
-          candidates.push(u.href);
-        }
-      } catch (_) {
-        // 忽略无效地址
-      }
-    };
+    const source = this.payloadUrl(
+      this.payloadOf(parts.l)
+    );
 
-    pushCandidate(this.payloadUrl(this.payloadOf(parts.l)), this.BASE);
+    let pageUrl;
 
     try {
-      const r0 = await this.http.get(out, {
-        timeout: 30000,
-        followRedirects: false,
-      });
-
-      const headers = r0.headers || {};
-      const loc = headers.location || headers.Location || '';
-
-      if (loc && r0.status >= 300 && r0.status < 400) {
-        pushCandidate(loc, out);
-      } else if (
-        typeof r0.url === 'string' &&
-        /^https:\/\//.test(r0.url) &&
-        r0.url !== out
-      ) {
-        pushCandidate(r0.url, out);
-      } else {
-        const body = String(r0.body || '');
-        const m = /<meta[^>]+http-equiv=["']?refresh["']?[^>]+url\s*=\s*["']?([^"'\s>]+)/i.exec(body);
-        const t = m
-          ? null
-          : /<title>\s*Redirecting to\s+([^<]+?)\s*<\/title>/i.exec(body);
-
-        const alt = (m ? m[1] : (t ? t[1] : '')).replace(/&amp;/g, '&');
-        if (alt) pushCandidate(alt, out);
-      }
+      pageUrl = new URL(source);
     } catch (_) {
-      // /out/ 不可达时只用载荷地址
+      throw Park.error(
+        'UNSUPPORTED',
+        '无法识别外部视频来源'
+      );
     }
 
-    if (!candidates.length) {
-      throw Park.error('PARSE', '播放地址解析失败');
+    /* Only Eporner is implemented for native MP4 playback. */
+    if (
+      pageUrl.protocol !== 'https:' ||
+      !/(^|\.)eporner\.com$/i.test(pageUrl.hostname)
+    ) {
+      throw Park.error(
+        'UNSUPPORTED',
+        '无法识别外部视频来源'
+      );
     }
 
-    const domains = new Set();
+    /* Fetch the actual Eporner video page. */
+    const pageRes = await this.http.get(pageUrl.href, {
+      timeout: 30000,
+      headers: {
+        Referer: 'https://www.eporner.com/',
+      },
+    });
 
-    for (const cand of candidates) {
-      domains.add(new URL(cand).hostname);
-      let r;
+    if (!pageRes.ok) {
+      throw Park.error('HTTP', '站点请求失败', {
+        status: pageRes.status,
+      });
+    }
+
+    const checkedPage = Park.url.response(
+      this,
+      pageRes,
+      pageUrl.href
+    );
+
+    const actualPageUrl =
+      (checkedPage && checkedPage.href) || pageUrl.href;
+
+    const finalPageUrl = new URL(actualPageUrl);
+
+    if (!/(^|\.)eporner\.com$/i.test(finalPageUrl.hostname)) {
+      throw Park.error(
+        'BLOCKED',
+        '外部视频页面跳转到了未授权域名'
+      );
+    }
+
+    const html = String(pageRes.body || '');
+
+    /* Extract the Eporner video identifier and player hash. */
+    const videoMatch =
+      /\/(?:video-|hd-porn\/|embed\/)([A-Za-z0-9]+)/i
+        .exec(finalPageUrl.pathname);
+
+    const hashMatch =
+      /hash\s*[:=]\s*["']([\da-f]{32})["']/i.exec(html);
+
+    if (!videoMatch || !hashMatch) {
+      throw Park.error(
+        'PARSE',
+        '无法解析外部视频信息'
+      );
+    }
+
+    const hash = this.epornerHash(hashMatch[1]);
+
+    if (!hash) {
+      throw Park.error(
+        'PARSE',
+        '无法解析外部视频信息'
+      );
+    }
+
+    /* Request real MP4 sources from Eporner's video endpoint. */
+    const apiUrl = new URL(
+      'https://www.eporner.com/xhr/video/' +
+      videoMatch[1]
+    );
+
+    apiUrl.searchParams.set('hash', hash);
+    apiUrl.searchParams.set('device', 'generic');
+    apiUrl.searchParams.set('domain', 'www.eporner.com');
+    apiUrl.searchParams.set('fallback', 'false');
+
+    const apiRes = await this.http.get(apiUrl.href, {
+      timeout: 30000,
+      headers: {
+        Referer: actualPageUrl,
+        Accept: 'application/json, text/javascript, */*;q=0.01',
+      },
+    });
+
+    if (!apiRes.ok) {
+      throw Park.error('HTTP', '站点请求失败', {
+        status: apiRes.status,
+      });
+    }
+
+    let data;
+
+    try {
+      data = JSON.parse(String(apiRes.body || ''));
+    } catch (_) {
+      throw Park.error(
+        'PARSE',
+        '无法解析外部视频信息'
+      );
+    }
+
+    if (data && data.available === false) {
+      throw Park.error('NOT_FOUND', '页面不存在');
+    }
+
+    const mp4Sources =
+      data &&
+      data.sources &&
+      data.sources.mp4;
+
+    if (!mp4Sources || typeof mp4Sources !== 'object') {
+      throw Park.error(
+        'UNSUPPORTED',
+        '未找到可用的 MP4 视频源'
+      );
+    }
+
+    const videos = [];
+
+    for (const formatId of Object.keys(mp4Sources)) {
+      const item = mp4Sources[formatId];
+
+      if (!item || typeof item.src !== 'string') {
+        continue;
+      }
+
+      let mediaUrl;
 
       try {
-        r = await this.http.get(cand, { timeout: 30000 });
+        mediaUrl = new URL(item.src);
       } catch (_) {
         continue;
       }
 
-      const fin = (
-        r &&
-        typeof r.url === 'string' &&
-        /^https:\/\//.test(r.url)
-      ) ? r.url : '';
+      if (
+        mediaUrl.protocol !== 'https:' ||
+        mediaUrl.username ||
+        mediaUrl.password
+      ) {
+        continue;
+      }
 
-      if (!r.ok || !fin) continue;
+      const qualityMatch = /(\d{3,4})[pP]/.exec(formatId);
+      const quality = qualityMatch
+        ? Number(qualityMatch[1])
+        : 0;
 
-      domains.add(new URL(fin).hostname);
+      if (!quality) continue;
 
-      return {
-        url: fin,
-        navigationDomains: [...domains],
-        frameDomains: [],
-      };
+      videos.push({
+        quality,
+        label: quality + 'P',
+        url: mediaUrl.href,
+        headers: {
+          Referer: actualPageUrl,
+        },
+      });
+    }
+
+    videos.sort((a, b) => b.quality - a.quality);
+
+    if (!videos.length) {
+      throw Park.error(
+        'UNSUPPORTED',
+        '未找到可用的 MP4 视频源'
+      );
+    }
+
+    videos[0].preferred = true;
+
+    return videos;
+  },
+
+  /* ---------------- WEB PLAYER FALLBACK ---------------- */
+
+  async webVideo(id) {
+    const parts = this.splitId(id);
+
+    if (!parts) {
+      throw Park.error('NOT_FOUND', '页面不存在');
+    }
+
+    const out = this.outUrl(parts);
+    const candidates = [];
+
+    const addCandidate = (value, base) => {
+      try {
+        const url = new URL(
+          String(value || ''),
+          base
+        );
+
+        if (
+          url.protocol === 'https:' &&
+          !url.username &&
+          !url.password &&
+          !candidates.includes(url.href)
+        ) {
+          candidates.push(url.href);
+        }
+      } catch (_) {}
+    };
+
+    addCandidate(
+      this.payloadUrl(this.payloadOf(parts.l)),
+      this.BASE
+    );
+
+    try {
+      const response = await this.http.get(out, {
+        timeout: 30000,
+        followRedirects: false,
+      });
+
+      const headers = response.headers || {};
+
+      const location =
+        headers.location ||
+        headers.Location ||
+        '';
+
+      if (
+        location &&
+        response.status >= 300 &&
+        response.status < 400
+      ) {
+        addCandidate(location, out);
+      } else if (
+        typeof response.url === 'string' &&
+        /^https:\/\//i.test(response.url) &&
+        response.url !== out
+      ) {
+        addCandidate(response.url, out);
+      } else {
+        const body = String(response.body || '');
+
+        const meta =
+          /<meta[^>]+http-equiv=["']?refresh["']?[^>]+url\s*=\s*["']?([^"'\s>]+)/i
+            .exec(body);
+
+        const title = meta
+          ? null
+          : /<title>\s*Redirecting to\s+([^<]+?)\s*<\/title>/i
+              .exec(body);
+
+        const target = (
+          meta ? meta[1] :
+          (title ? title[1] : '')
+        ).replace(/&amp;/g, '&');
+
+        if (target) {
+          addCandidate(target, out);
+        }
+      }
+    } catch (_) {}
+
+    if (!candidates.length) {
+      throw Park.error(
+        'PARSE',
+        '播放地址解析失败'
+      );
+    }
+
+    const navigationDomains = new Set();
+
+    for (const candidate of candidates) {
+      navigationDomains.add(
+        new URL(candidate).hostname
+      );
+
+      try {
+        const response = await this.http.get(candidate, {
+          timeout: 30000,
+        });
+
+        const finalUrl =
+          response &&
+          typeof response.url === 'string'
+            ? new URL(response.url)
+            : new URL(candidate);
+
+        if (
+          response &&
+          response.ok &&
+          finalUrl.protocol === 'https:'
+        ) {
+          navigationDomains.add(finalUrl.hostname);
+
+          return {
+            url: finalUrl.href,
+            navigationDomains: Array.from(navigationDomains),
+            frameDomains: [],
+          };
+        }
+      } catch (_) {}
     }
 
     return {
       url: candidates[0],
-      navigationDomains: [...domains],
+      navigationDomains: Array.from(navigationDomains),
       frameDomains: [],
     };
   },
