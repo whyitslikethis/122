@@ -386,19 +386,19 @@ Park.register({
 
   fapcatVideoUrl(html) {
     if (typeof html !== 'string' || html.length > 4 * 1024 * 1024) return '';
-    const match = /\\bvideo_url\\s*:\\s*(['"])([\\s\\S]*?)\\1/i.exec(html);
+    const match = /\bvideo_url\s*:\s*(['"])([\s\S]*?)\1/i.exec(html);
     if (!match) return '';
     let value = match[2]
-      .replace(/\\\\\\//g, '/')
+      .replace(/\\\//g, '/')
       .replace(/&amp;/gi, '&')
       .trim();
-    value = value.replace(/^function\\/\\d+\\//i, '');
+    value = value.replace(/^function\/\d+\//i, '');
     try {
       const url = new URL(value);
       if (url.protocol !== 'https:' ||
-          !/^(?:www\\.)?fapcat\\.com$/i.test(url.hostname) ||
-          !/^\\/get_file\\/\\d+\\//.test(url.pathname) ||
-          !/\\.mp4\\/?$/i.test(url.pathname) ||
+          !/^(?:www\.)?fapcat\.com$/i.test(url.hostname) ||
+          !/^\/get_file\/\d+\//.test(url.pathname) ||
+          !/\.mp4\/?$/i.test(url.pathname) ||
           url.username || url.password || url.port || url.hash) return '';
       return url.href;
     } catch (_) {
@@ -419,7 +419,7 @@ Park.register({
     const actualPageUrl = (finalUrl && finalUrl.href) || pageUrl.href;
     let actual;
     try { actual = new URL(actualPageUrl); } catch (_) {}
-    if (!actual || !/^(?:www\\.)?fapcat\\.com$/i.test(actual.hostname)) {
+    if (!actual || !/^(?:www\.)?fapcat\.com$/i.test(actual.hostname)) {
       throw Park.error('BLOCKED', 'Fapcat 页面跳转到了未授权域名');
     }
     const mediaUrl = this.fapcatVideoUrl(String(response.body || ''));
