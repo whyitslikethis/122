@@ -55,7 +55,7 @@ Park.register({
 
   key: 'tubegalore',
   name: 'Tubegalore',
-  version: '0.1.7',
+  version: '0.1.8',
   minAppVersion: '0.13.6',
   type: 'video',
   category: 'adult',
@@ -79,7 +79,7 @@ Park.register({
     mode: 'native',
     scope: 'session',
     origin: 'https://www.tubegalore.com',
-    referrerDomains: ['eporner.com'],
+    referrerDomains: ['eporner.com', 'abxxx.com'],
   },
 
   idPattern: '^[^~]+~[0-9a-f]{16}$',
@@ -252,6 +252,136 @@ Park.register({
   outUrl(parts) {
     return this.BASE + '/out/?l=' + parts.l +
       '&c=' + parts.c + '&v=3&';
+  },
+
+  /* ---------------- VERIFIED UPSTREAM MEDIA ---------------- */
+
+  mediaLink(value, base) {
+    if (typeof value !== 'string' || value.length > 16384) return null;
+    try {
+      const u = new URL(value.trim(), base);
+      return Park.url.parse(u.href, base, [u.hostname])?.href || null;
+    } catch (_) { return null; }
+  },
+
+  upstreamUrl(value, domains, base, upgrade = false) {
+    if (typeof value !== 'string' || value.length > 16384 ||
+        /[\\x00-\\x20\\x7f\\\\]/.test(value)) return null;
+    try {
+      const u = new URL(value, base);
+      if (upgrade && u.protocol === 'http:') u.protocol = 'https:';
+      if (u.protocol !== 'https:' || u.username || u.password || u.port || u.hash ||
+          (domains && !domains.some(d => u.hostname === d || u.hostname.endsWith('.' + d)))) return null;
+      return u.href;
+    } catch (_) { return null; }
+  },
+
+  responseHeader(response, name) {
+    return Object.entries(response.headers || {}).find(([key]) => key.toLowerCase() === name.toLowerCase())?.[1] || '';
+  },
+
+  async upstreamPage(url, domains) {
+    const seen = new Set();
+    for (let hop = 0; hop < 5; hop++) {
+      url = this.upstreamUrl(url, domains);
+      if (!url || seen.has(url)) throw Park.error('BLOCKED', '播放器地址无效');
+      seen.add(url);
+      const r = await this.http.get(url, {mode: 'native', followRedirects: false, timeout: 20000});
+      if ([301, 302, 303, 307, 308].includes(r.status)) {
+        url = this.upstreamUrl(this.responseHeader(r, 'location'), null, url);
+        continue;
+      }
+      if (r.status === 404 || r.status === 410) throw Park.error('NOT_FOUND', '影片不存在');
+      if (!r.ok) throw Park.error('HTTP', '成人视频请求失败', {status: r.status});
+      if (String(r.body || '').length > 4 * 1024 * 1024) throw Park.error('PARSE', '影片页面过大');
+      return {body: String(r.body || ''), url};
+    }
+    throw Park.error('BLOCKED', '播放器地址无效');
+  },
+
+  async resolveUpstreamMedia(value, headers) {
+    let url = this.upstreamUrl(value, null);
+    const seen = new Set();
+    if (!url) return null;
+    for (let hop = 0; hop < 5; hop++) {
+      if (seen.has(url)) throw Park.error('BLOCKED', '播放器地址无效');
+      seen.add(url);
+      const r = await this.http.request({
+        url, method: 'HEAD', headers, mode: 'native',
+        followRedirects: false, timeout: 15000,
+      });
+      if ([301, 302, 303, 307, 308].includes(r.status)) {
+        url = this.upstreamUrl(this.responseHeader(r, 'location'), null, url, true);
+        if (!url) throw Park.error('BLOCKED', '媒体跳转地址无效');
+        continue;
+      }
+      if (!r.ok) throw Park.error('HTTP', '媒体地址验证失败', {status: r.status});
+      const type = this.responseHeader(r, 'content-type').split(';')[0].trim().toLowerCase();
+      if (['application/vnd.apple.mpegurl', 'application/x-mpegurl', 'audio/mpegurl', 'audio/x-mpegurl'].includes(type)) return {url, format: 'hls'};
+      if (type === 'video/mp4') return {url, format: 'mp4'};
+      return null;
+    }
+    throw Park.error('BLOCKED', '媒体跳转次数过多');
+  },
+
+  async upstreamVariants(candidates, headers) {
+    const out = [], seen = new Set();
+    let failure;
+    for (const entry of candidates.slice(0, 8)) {
+      if (seen.has(entry.url)) continue;
+      seen.add(entry.url);
+      try {
+        const media = await this.resolveUpstreamMedia(entry.url, headers);
+        if (media && !out.some(x => x.url === media.url)) {
+          const master = media.format === 'hls' && entry.format !== 'hls';
+          out.push({...entry, ...media, ...(master ? {quality: 0, label: 'HLS'} : {}), headers});
+        }
+      } catch (e) {
+        if (!['HTTP', 'NETWORK', 'TIMEOUT', 'NOT_FOUND'].includes(e.code)) throw e;
+        failure ||= e;
+      }
+    }
+    if (!out.length && failure) throw failure;
+    return out;
+  },
+
+  decodeVideoFile(value) {
+    if (typeof value !== 'string' || value.length > 65536) return '';
+    const map = {'Ѕ':'S', 'І':'I', 'Ј':'J', 'А':'A', 'В':'B', 'Е':'E', 'К':'K', 'М':'M', 'Н':'H', 'О':'O', 'Р':'P', 'С':'C', 'Х':'X', ',':'/', '.':'+', '~':'='};
+    try { return atob(value.replace(/[ЅІЈАВЕКМНОРСХ,.~]/g, c => map[c])); }
+    catch (_) { return ''; }
+  },
+
+  async videoFileVariants(base, id, encoded) {
+    let data;
+    if (encoded) {
+      try { data = JSON.parse(this.decodeVideoFile(encoded)); }
+      catch (_) { throw Park.error('PARSE', '成人视频详情解析失败'); }
+    } else {
+      const r = await this.upstreamPage(
+        base + '/api/videofile.php?video_id=' + encodeURIComponent(id) + '&lifetime=8640000',
+        [new URL(base).hostname]
+      );
+      try { data = JSON.parse(r.body); }
+      catch (_) { throw Park.error('PARSE', '成人视频详情解析失败'); }
+    }
+    if (!Array.isArray(data)) throw Park.error('PARSE', '成人视频详情解析失败');
+    const candidates = [];
+    for (const entry of data.slice(0, 16)) {
+      const url = this.mediaLink(this.decodeVideoFile(entry?.video_url), base);
+      const format = Array.isArray(entry?.format) ? entry.format[0] : entry?.format;
+      if (!url || !['.mp4', '_hq.mp4', '_sd.mp4', '_lq.mp4'].includes(format)) continue;
+      const rank = format === '_hq.mp4' ? 3 : format === '.mp4' ? 2 : 1;
+      candidates.push({
+        url, quality: 0, rank,
+        label: format === '_hq.mp4' ? '高清' : format === '.mp4' ? 'MP4' : '标清',
+      });
+    }
+    candidates.sort((a, b) => b.rank - a.rank);
+    return this.upstreamVariants(
+      candidates.map(({rank, ...entry}) => entry),
+      {Referer: base + '/'}
+    );
   },
 
   /* ---------------- VIDEO LIST ---------------- */
@@ -772,24 +902,23 @@ Park.register({
 
   async videos(id, episodeId) {
     const parts = this.splitId(id);
+    if (!parts) throw Park.error('NOT_FOUND', '页面不存在');
 
-    if (!parts) {
-      throw Park.error('NOT_FOUND', '页面不存在');
-    }
-
-    const source = this.payloadUrl(
-      this.payloadOf(parts.l)
-    );
-
+    const source = this.payloadUrl(this.payloadOf(parts.l));
     let pageUrl;
+    try { pageUrl = new URL(source); }
+    catch (_) { throw Park.error('UNSUPPORTED', '无法识别外部视频来源'); }
 
-    try {
-      pageUrl = new URL(source);
-    } catch (_) {
-      throw Park.error(
-        'UNSUPPORTED',
-        '无法识别外部视频来源'
-      );
+    // 官方 iXXX 插件已验证 ABXXX 使用 /api/videofile.php 返回真实 MP4 候选。
+    if (pageUrl.protocol === 'https:' &&
+        /^(?:www\\.)?abxxx\\.(?:tube|com)$/i.test(pageUrl.hostname)) {
+      const videoId = /^\\/(?:video|videos|embed)\\/(\\d+)(?:\\/|$)/.exec(pageUrl.pathname)?.[1];
+      if (!videoId) throw Park.error('UNSUPPORTED', 'ABXXX 视频编号无效');
+      const variants = await this.videoFileVariants('https://abxxx.com', videoId);
+      if (!variants.length) throw Park.error('UNSUPPORTED', 'ABXXX 未提供可用的原生媒体地址');
+      variants.sort((a, b) => b.quality - a.quality);
+      variants[0].preferred = true;
+      return variants;
     }
 
     /* Only Eporner is implemented for native MP4 playback. */
