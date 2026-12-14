@@ -1,7 +1,7 @@
 
 /*
  * Tubegalore HentaiPark source
- * Version: 0.1.5
+ * Version: 0.1.6
  * Native MP4 playback for Eporner sources.
  */
 Park.register({
@@ -55,7 +55,7 @@ Park.register({
 
   key: 'tubegalore',
   name: 'Tubegalore',
-  version: '0.1.5',
+  version: '0.1.6',
   minAppVersion: '0.13.6',
   type: 'video',
   category: 'adult',
@@ -972,162 +972,142 @@ Park.register({
 
   async webVideo(id, episodeId) {
     const parts = this.splitId(id);
+    if (!parts) throw Park.error('NOT_FOUND', '页面不存在');
 
-    if (!parts) {
-      throw Park.error('NOT_FOUND', '页面不存在');
-    }
-
+    const binary = this.payloadOf(parts.l);
+    const sourceValue = this.payloadUrl(binary);
     const out = this.outUrl(parts);
     const candidates = [];
+    const navigationDomains = new Set();
+    let lastError = null;
 
-    const addCandidate = (value, base) => {
+    const safePageUrl = (value, base) => {
+      if (typeof value !== 'string' || !value || value.length > 16384 ||
+          /[\\x00-\\x20\\x7f\\\\]/.test(value)) return null;
       try {
-        const url = new URL(String(value || ''), base);
-
-        if (
-          url.protocol !== 'https:' ||
-          url.username ||
-          url.password ||
-          (url.port && url.port !== '443') ||
-          !url.hostname ||
-          !candidates.includes(url.href)
-        ) {
-          return;
-        }
-
-        candidates.push(url.href);
-      } catch (_) {}
+        const u = new URL(value, base);
+        if (u.protocol !== 'https:' || u.username || u.password ||
+            (u.port && u.port !== '443') || !u.hostname ||
+            /^(?:localhost|.+\\.localhost|.+\\.local|.+\\.internal|.+\\.test|.+\\.invalid)$/i.test(u.hostname) ||
+            /^\\d{1,3}(?:\\.\\d{1,3}){3}$/.test(u.hostname) ||
+            u.hostname.includes(':')) return null;
+        const checked = Park.url.parse(u.href, u.origin, [u.hostname]);
+        return checked ? checked.href : null;
+      } catch (_) { return null; }
     };
 
-    /*
-     * Resolve Tubegalore's /out/ redirect first.
-     * Do not send the encoded source page directly to the player:
-     * that page is often only a landing page, not the actual embed.
-     */
+    const addCandidate = (value, base) => {
+      const url = safePageUrl(String(value || '').trim(), base);
+      if (!url || candidates.includes(url)) return;
+      candidates.push(url);
+      try { navigationDomains.add(new URL(url).hostname); } catch (_) {}
+    };
+
+    const header = (response, name) => {
+      const headers = response && response.headers || {};
+      const key = Object.keys(headers).find(k => k.toLowerCase() === name.toLowerCase());
+      return key ? String(headers[key] || '') : '';
+    };
+
+    // HentaiPark 仅在原生网络模式下支持 followRedirects:false。
+    // 必须显式指定 mode:'native'，否则 auto/browser 模式可能返回 CONFIG，
+    // 旧代码又吞掉该异常，最终所有来源都变成“播放地址解析失败”。
     try {
       const response = await this.http.get(out, {
+        mode: 'native',
         timeout: 30000,
         followRedirects: false,
-        headers: {
-          Referer: this.BASE + '/',
-        },
+        headers: {Referer: this.BASE + '/'},
       });
-
-      const headers = response.headers || {};
-      const location =
-        headers.location ||
-        headers.Location ||
-        '';
-
-      if (
-        location &&
-        response.status >= 300 &&
-        response.status < 400
-      ) {
+      const location = header(response, 'location');
+      if ([301, 302, 303, 307, 308].includes(response.status) && location) {
         addCandidate(location, out);
-      } else {
+      } else if (response.ok) {
         const body = String(response.body || '');
+        const doc = Park.html.parse(body);
+        const meta = doc.querySelector('meta[http-equiv]');
+        let target = '';
+        if (meta && /^refresh$/i.test(meta.getAttribute('http-equiv') || '')) {
+          const content = meta.getAttribute('content') || '';
+          target = /url\\s*=\\s*['"]?([^'";]+)['"]?/i.exec(content)?.[1] || '';
+        }
+        if (!target) {
+          target = /(?:window\\.)?(?:top\\.)?location(?:\\.href)?\\s*=\\s*['"]([^'"]+)['"]/i.exec(body)?.[1] ||
+            /(?:window\\.)?location\\.(?:replace|assign)\\(\\s*['"]([^'"]+)['"]\\s*\\)/i.exec(body)?.[1] || '';
+        }
+        if (target) addCandidate(target.replace(/&amp;/g, '&'), out);
+        for (const frame of doc.querySelectorAll('iframe[src]')) {
+          const src = frame.getAttribute('src') || '';
+          const frameUrl = safePageUrl(src, out);
+          if (frameUrl) {
+            try { navigationDomains.add(new URL(out).hostname); } catch (_) {}
+          }
+        }
+      } else {
+        lastError = Park.error('HTTP', 'Tubegalore 跳转请求失败', {status: response.status});
+      }
+    } catch (error) {
+      lastError = error;
+    }
 
-        const meta =
-          /<meta[^>]+http-equiv=["']?refresh["']?[^>]+content=["'][^"']*url\s*=\s*([^"']+)/i
-            .exec(body);
+    // 某些 /out/ 线路不返回 Location，而是用 JS/Meta 跳转；
+    // 原始上游页面 URL 是安全的第二候选，不应因此直接报解析失败。
+    addCandidate(sourceValue, out);
 
-        const jsRedirect =
-          /(?:window\.location(?:\.href)?|location\.href)\s*=\s*["']([^"']+)["']/i
-            .exec(body);
-
-        const title =
-          /<title>\s*Redirecting to\s+([^<]+?)\s*<\/title>/i
-            .exec(body);
-
-        const target = meta
-          ? meta[1]
-          : (jsRedirect ? jsRedirect[1] : (title ? title[1] : ''));
-
-        if (target) {
-          addCandidate(
-            target.replace(/&amp;/g, '&').trim(),
-            out
-          );
+    for (const initial of candidates) {
+      let current = initial;
+      const visited = new Set();
+      for (let hop = 0; hop < 6; hop++) {
+        if (!current || visited.has(current)) break;
+        visited.add(current);
+        try {
+          const response = await this.http.get(current, {
+            mode: 'native',
+            timeout: 30000,
+            followRedirects: false,
+            headers: {Referer: out},
+          });
+          const location = header(response, 'location');
+          if ([301, 302, 303, 307, 308].includes(response.status)) {
+            const next = safePageUrl(location, current);
+            if (!next) throw Park.error('BLOCKED', '外部播放器跳转地址不安全');
+            current = next;
+            navigationDomains.add(new URL(current).hostname);
+            continue;
+          }
+          if (response.status === 404 || response.status === 410) {
+            throw Park.error('NOT_FOUND', '外部视频页面不存在');
+          }
+          if (!response.ok) {
+            throw Park.error('HTTP', '外部播放器页面请求失败', {status: response.status});
+          }
+          const body = String(response.body || '');
+          if (body.length > 4 * 1024 * 1024) {
+            throw Park.error('PARSE', '外部播放器页面过大');
+          }
+          const finalUrl = safePageUrl(response.url || current, current) || current;
+          navigationDomains.add(new URL(finalUrl).hostname);
+          const doc = Park.html.parse(body);
+          const frameDomains = new Set();
+          for (const frame of doc.querySelectorAll('iframe[src]')) {
+            const frameUrl = safePageUrl(frame.getAttribute('src') || '', finalUrl);
+            if (frameUrl) frameDomains.add(new URL(frameUrl).hostname);
+          }
+          // 某些上游会在页面里继续用 meta/js 跳转；优先返回已加载页面，
+          // 让受控 WebView 执行页面自身的正常播放器逻辑。
+          return {
+            url: finalUrl,
+            navigationDomains: Array.from(navigationDomains),
+            frameDomains: Array.from(frameDomains),
+          };
+        } catch (error) {
+          lastError = error;
+          break;
         }
       }
-    } catch (_) {}
-
-    if (!candidates.length) {
-      throw Park.error('PARSE', '播放地址解析失败');
     }
 
-    for (const candidate of candidates) {
-      try {
-        const response = await this.http.get(candidate, {
-          timeout: 30000,
-          headers: {
-            Referer: out,
-          },
-        });
-
-        if (!response || !response.ok) {
-          continue;
-        }
-
-        let pageUrl = candidate;
-
-        if (typeof response.url === 'string') {
-          addCandidate(response.url, candidate);
-          try {
-            const finalUrl = new URL(response.url);
-            if (
-              finalUrl.protocol === 'https:' &&
-              !finalUrl.username &&
-              !finalUrl.password &&
-              (!finalUrl.port || finalUrl.port === '443')
-            ) {
-              pageUrl = finalUrl.href;
-            }
-          } catch (_) {}
-        }
-
-        const page = Park.html.parse(String(response.body || ''));
-        const frameDomains = new Set();
-
-        /*
-         * Only declare iframe hosts actually present in the returned
-         * player document. Do not wildcard or guess third-party domains.
-         */
-        for (const frame of page.querySelectorAll('iframe[src]')) {
-          const src = frame.getAttribute('src') || '';
-
-          try {
-            const frameUrl = new URL(src, pageUrl);
-
-            if (
-              frameUrl.protocol === 'https:' &&
-              !frameUrl.username &&
-              !frameUrl.password &&
-              (!frameUrl.port || frameUrl.port === '443') &&
-              frameUrl.hostname
-            ) {
-              frameDomains.add(frameUrl.hostname);
-            }
-          } catch (_) {}
-        }
-
-        const navigationDomains = new Set();
-
-        for (const url of [candidate, pageUrl]) {
-          try {
-            navigationDomains.add(new URL(url).hostname);
-          } catch (_) {}
-        }
-
-        return {
-          url: pageUrl,
-          navigationDomains: Array.from(navigationDomains),
-          frameDomains: Array.from(frameDomains),
-        };
-      } catch (_) {}
-    }
-
-    throw Park.error('PARSE', '播放地址解析失败');
+    if (lastError) throw lastError;
+    throw Park.error('PARSE', '无法取得上游播放器页面；请检查该视频来源是否仍有效');
   },
 });
