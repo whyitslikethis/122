@@ -1,7 +1,7 @@
 
 /*
  * Tubegalore HentaiPark source
- * Version: 0.1.6
+ * Version: 0.1.9
  * Native MP4 playback for Eporner sources.
  */
 Park.register({
@@ -915,7 +915,7 @@ Park.register({
       const videoId = /^\/(?:video|videos|embed)\/(\d+)(?:\/|$)/.exec(pageUrl.pathname)?.[1];
       if (!videoId) throw Park.error('UNSUPPORTED', 'ABXXX 视频编号无效');
       const variants = await this.videoFileVariants('https://abxxx.com', videoId);
-      if (!variants.length) throw Park.error('UNSUPPORTED', 'ABXXX 未提供可用的原生媒体地址');
+      if (!variants.length) throw Park.error('PARSE', 'ABXXX 未返回可验证的 MP4 播放地址');
       variants.sort((a, b) => b.quality - a.quality);
       variants[0].preferred = true;
       return variants;
