@@ -1,7 +1,7 @@
 
 /*
  * Tubegalore HentaiPark source
- * Version: 0.2.1
+ * Version: 0.2.2
  * Native MP4 playback for Eporner sources.
  */
 Park.register({
@@ -55,14 +55,14 @@ Park.register({
 
   key: 'tubegalore',
   name: 'Tubegalore',
-  version: '0.2.1',
+  version: '0.2.2',
   minAppVersion: '0.13.6',
   type: 'video',
   category: 'adult',
   color: '#E05A8A',
   description: '聚合成人视频站，支持热门、评分、分类与搜索',
   homepage: 'https://www.tubegalore.com',
-  domains: ['tubegalore.com', 'eporner.com', 'fapcat.com'],
+  domains: ['tubegalore.com', 'eporner.com', 'fapcat.com', 'www.fapcat.com'],
   language: 'zh',
 
   network: {
@@ -79,7 +79,7 @@ Park.register({
     mode: 'native',
     scope: 'session',
     origin: 'https://www.tubegalore.com',
-    referrerDomains: ['eporner.com', 'abxxx.com'],
+    referrerDomains: ['eporner.com', 'abxxx.com', 'fapcat.com'],
   },
 
   idPattern: '^[^~]+~[0-9a-f]{16}$',
@@ -382,6 +382,58 @@ Park.register({
       candidates.map(({rank, ...entry}) => entry),
       {Referer: base + '/'}
     );
+  },
+
+  fapcatVideoUrl(html) {
+    if (typeof html !== 'string' || html.length > 4 * 1024 * 1024) return '';
+    const match = /\\bvideo_url\\s*:\\s*(['"])([\\s\\S]*?)\\1/i.exec(html);
+    if (!match) return '';
+    let value = match[2]
+      .replace(/\\\\\\//g, '/')
+      .replace(/&amp;/gi, '&')
+      .trim();
+    value = value.replace(/^function\\/\\d+\\//i, '');
+    try {
+      const url = new URL(value);
+      if (url.protocol !== 'https:' ||
+          !/^(?:www\\.)?fapcat\\.com$/i.test(url.hostname) ||
+          !/^\\/get_file\\/\\d+\\//.test(url.pathname) ||
+          !/\\.mp4\\/?$/i.test(url.pathname) ||
+          url.username || url.password || url.port || url.hash) return '';
+      return url.href;
+    } catch (_) {
+      return '';
+    }
+  },
+
+  async fapcatVariants(pageUrl) {
+    const response = await this.http.get(pageUrl.href, {
+      mode: 'browser',
+      timeout: 30000,
+      headers: {Accept: 'text/html,application/xhtml+xml'},
+    });
+    if (!response.ok) {
+      throw Park.error('HTTP', 'Fapcat 视频页面请求失败', {status: response.status});
+    }
+    const finalUrl = Park.url.response(this, response, pageUrl.href);
+    const actualPageUrl = (finalUrl && finalUrl.href) || pageUrl.href;
+    let actual;
+    try { actual = new URL(actualPageUrl); } catch (_) {}
+    if (!actual || !/^(?:www\\.)?fapcat\\.com$/i.test(actual.hostname)) {
+      throw Park.error('BLOCKED', 'Fapcat 页面跳转到了未授权域名');
+    }
+    const mediaUrl = this.fapcatVideoUrl(String(response.body || ''));
+    if (!mediaUrl) {
+      throw Park.error('PARSE', 'Fapcat 页面中未找到有效的 get_file 正片地址');
+    }
+    return [{
+      url: mediaUrl,
+      format: 'mp4',
+      quality: 0,
+      label: 'MP4 原画',
+      preferred: true,
+      headers: {Referer: actual.href},
+    }];
   },
 
   /* ---------------- VIDEO LIST ---------------- */
@@ -908,6 +960,13 @@ Park.register({
     let pageUrl;
     try { pageUrl = new URL(source); }
     catch (_) { throw Park.error('UNSUPPORTED', '无法识别外部视频来源'); }
+
+    // Fapcat 页面源码的 flashvars.video_url 含动态 get_file 正片地址；
+    // 去除 function/0/ 包装前缀后直接交给 Hentai-Park 原生 MP4 播放器。
+    if (pageUrl.protocol === 'https:' &&
+        /^(?:www\\.)?fapcat\\.com$/i.test(pageUrl.hostname)) {
+      return this.fapcatVariants(pageUrl);
+    }
 
     // 官方 iXXX 插件已验证 ABXXX 使用 /api/videofile.php 返回真实 MP4 候选。
     if (pageUrl.protocol === 'https:' &&
