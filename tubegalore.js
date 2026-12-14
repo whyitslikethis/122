@@ -55,7 +55,7 @@ Park.register({
 
   key: 'tubegalore',
   name: 'Tubegalore',
-  version: '0.1.6',
+  version: '0.1.7',
   minAppVersion: '0.13.6',
   type: 'video',
   category: 'adult',
@@ -77,6 +77,7 @@ Park.register({
 
   media: {
     mode: 'native',
+    scope: 'session',
     origin: 'https://www.tubegalore.com',
     referrerDomains: ['eporner.com'],
   },
@@ -974,8 +975,7 @@ Park.register({
     const parts = this.splitId(id);
     if (!parts) throw Park.error('NOT_FOUND', '页面不存在');
 
-    const binary = this.payloadOf(parts.l);
-    const sourceValue = this.payloadUrl(binary);
+    const sourceValue = this.payloadUrl(this.payloadOf(parts.l));
     const out = this.outUrl(parts);
     const candidates = [];
     const navigationDomains = new Set();
@@ -1009,13 +1009,29 @@ Park.register({
       return key ? String(headers[key] || '') : '';
     };
 
-    // HentaiPark 仅在原生网络模式下支持 followRedirects:false。
-    // 必须显式指定 mode:'native'，否则 auto/browser 模式可能返回 CONFIG，
-    // 旧代码又吞掉该异常，最终所有来源都变成“播放地址解析失败”。
+    const redirectTarget = (body, doc) => {
+      const meta = doc.querySelector('meta[http-equiv]');
+      if (meta && /^refresh$/i.test(meta.getAttribute('http-equiv') || '')) {
+        const content = meta.getAttribute('content') || '';
+        const match = /url\s*=\s*['"]?([^'";]+)['"]?/i.exec(content);
+        if (match) return match[1].replace(/&amp;/g, '&').trim();
+      }
+      const patterns = [
+        /(?:window\.)?(?:top\.)?location(?:\.href)?\s*=\s*["']([^"']+)["']/i,
+        /(?:window\.)?location\.(?:replace|assign)\(\s*["']([^"']+)["']\s*\)/i,
+      ];
+      for (const pattern of patterns) {
+        const match = pattern.exec(body);
+        if (match) return match[1].replace(/&amp;/g, '&').trim();
+      }
+      return '';
+    };
+
+    // /out/ 使用原生 HTTP 读取 Location；followRedirects:false 不支持浏览器模式。
     try {
       const response = await this.http.get(out, {
         mode: 'native',
-        timeout: 30000,
+        timeout: 15000,
         followRedirects: false,
         headers: {Referer: this.BASE + '/'},
       });
@@ -1025,24 +1041,8 @@ Park.register({
       } else if (response.ok) {
         const body = String(response.body || '');
         const doc = Park.html.parse(body);
-        const meta = doc.querySelector('meta[http-equiv]');
-        let target = '';
-        if (meta && /^refresh$/i.test(meta.getAttribute('http-equiv') || '')) {
-          const content = meta.getAttribute('content') || '';
-          target = /url\\s*=\\s*['"]?([^'";]+)['"]?/i.exec(content)?.[1] || '';
-        }
-        if (!target) {
-          target = /(?:window\\.)?(?:top\\.)?location(?:\\.href)?\\s*=\\s*['"]([^'"]+)['"]/i.exec(body)?.[1] ||
-            /(?:window\\.)?location\\.(?:replace|assign)\\(\\s*['"]([^'"]+)['"]\\s*\\)/i.exec(body)?.[1] || '';
-        }
-        if (target) addCandidate(target.replace(/&amp;/g, '&'), out);
-        for (const frame of doc.querySelectorAll('iframe[src]')) {
-          const src = frame.getAttribute('src') || '';
-          const frameUrl = safePageUrl(src, out);
-          if (frameUrl) {
-            try { navigationDomains.add(new URL(out).hostname); } catch (_) {}
-          }
-        }
+        const target = redirectTarget(body, doc);
+        if (target) addCandidate(target, out);
       } else {
         lastError = Park.error('HTTP', 'Tubegalore 跳转请求失败', {status: response.status});
       }
@@ -1050,20 +1050,19 @@ Park.register({
       lastError = error;
     }
 
-    // 某些 /out/ 线路不返回 Location，而是用 JS/Meta 跳转；
-    // 原始上游页面 URL 是安全的第二候选，不应因此直接报解析失败。
+    // /out/ 不能解析跳转时，回退到 ID 中编码的原始来源页。
     addCandidate(sourceValue, out);
 
-    for (const initial of candidates) {
+    for (const initial of candidates.slice(0, 2)) {
       let current = initial;
       const visited = new Set();
-      for (let hop = 0; hop < 6; hop++) {
+      for (let hop = 0; hop < 4; hop++) {
         if (!current || visited.has(current)) break;
         visited.add(current);
         try {
           const response = await this.http.get(current, {
             mode: 'native',
-            timeout: 30000,
+            timeout: 15000,
             followRedirects: false,
             headers: {Referer: out},
           });
@@ -1088,13 +1087,28 @@ Park.register({
           const finalUrl = safePageUrl(response.url || current, current) || current;
           navigationDomains.add(new URL(finalUrl).hostname);
           const doc = Park.html.parse(body);
+
+          // 上游有时在中间页用 JS/Meta 再跳一次，继续解析，避免把过渡页当播放器页。
+          const target = redirectTarget(body, doc);
+          if (target) {
+            const next = safePageUrl(target, finalUrl);
+            if (next && !visited.has(next)) {
+              current = next;
+              navigationDomains.add(new URL(next).hostname);
+              continue;
+            }
+          }
+
           const frameDomains = new Set();
-          for (const frame of doc.querySelectorAll('iframe[src]')) {
-            const frameUrl = safePageUrl(frame.getAttribute('src') || '', finalUrl);
+          for (const frame of doc.querySelectorAll('iframe[src], iframe[data-src], iframe[data-lazy-src]')) {
+            const src = frame.getAttribute('src') ||
+              frame.getAttribute('data-src') ||
+              frame.getAttribute('data-lazy-src') || '';
+            const frameUrl = safePageUrl(src, finalUrl);
             if (frameUrl) frameDomains.add(new URL(frameUrl).hostname);
           }
-          // 某些上游会在页面里继续用 meta/js 跳转；优先返回已加载页面，
-          // 让受控 WebView 执行页面自身的正常播放器逻辑。
+          // 也读取播放器常见的 video/source 直连；它们只用于诊断候选，
+          // 不将媒体直链误作网页主框架或 iframe 权限。
           return {
             url: finalUrl,
             navigationDomains: Array.from(navigationDomains),
