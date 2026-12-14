@@ -964,7 +964,7 @@ Park.register({
     // Fapcat 页面源码的 flashvars.video_url 含动态 get_file 正片地址；
     // 去除 function/0/ 包装前缀后直接交给 Hentai-Park 原生 MP4 播放器。
     if (pageUrl.protocol === 'https:' &&
-        /^(?:www\\.)?fapcat\\.com$/i.test(pageUrl.hostname)) {
+        /^(?:www\.)?fapcat\.com$/i.test(pageUrl.hostname)) {
       return this.fapcatVariants(pageUrl);
     }
 
