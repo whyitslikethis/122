@@ -1,10 +1,15 @@
 
 /*
  * Tubegalore HentaiPark source
- * Version: 0.2.6
+ * Version: 0.2.8
  * Native MP4 playback for Eporner / ABXXX / Fapcat。
- * Fapcat 用原生 HTTP 取页面（不跑播放器 JS），不探测直链，按清晰度直出多档原画。
+ * Fapcat 用原生 HTTP 取页面（不跑播放器 JS），不探测直链；
+ * 首选档固定为站点自用的 video_url 原片，备用档按清晰度降序排列。
  */
+// 诊断开关：临时置 true，播放 fapcat 视频时会把直链真实状态码显示在错误里。
+// 拿到结论后改回 false。
+const FAPCAT_DIAG = true;
+
 Park.register({
   i18n: {
     'zh-Hant': {
@@ -56,7 +61,7 @@ Park.register({
 
   key: 'tubegalore',
   name: 'Tubegalore',
-  version: '0.2.6',
+  version: '0.2.8',
   minAppVersion: '0.13.6',
   type: 'video',
   category: 'adult',
@@ -472,6 +477,12 @@ Park.register({
   // 从 flashvars 里挑正片：video_url / video_alt_url / video_alt_url2 …
   // 多个 flashvars 块全部合并（主播放器和推荐位各有一份），按地址去重。
   // “_text” 是同档清晰度标签（“720p”），“_redirect” = '1' 表示该档走跳转，跳过。
+  //
+  // 排序规则：站点自用的 video_url（原片）永远排第一档。
+  // 客户端只会播 preferred 那一档，播挂了不会自动换备用档（Android 侧
+  // LivePlayer.kt: route = choices.indexOfFirst{it.preferred}），所以首选必须
+  // 用站点自己点开时播的那条地址。若按清晰度把 1080p 备用档顶到第一位，
+  // 而该档在 CDN 上已失效，就会直接报 u10 Source error —— 哪怕原片是好的。
   fapcatCandidates(blocks) {
     const out = [];
     for (const fields of (Array.isArray(blocks) ? blocks : [blocks])) {
@@ -482,18 +493,23 @@ Park.register({
         const url = this.fapcatMediaUrl(fields[key]);
         if (!url) continue;
         const quality = parseInt(fields[key + '_text'], 10) || 0;
+        const primary = key === 'video_url';
         const old = out.find(x => x.url === url);
         if (old) {
-          if (quality > old.quality) {
-            old.quality = quality;
-            old.label = quality ? quality + 'P' : 'MP4';
-          }
+          if (quality > old.quality) old.quality = quality;
+          if (primary) old.primary = true;
+          old.label = old.primary ? 'MP4 原片' : (old.quality ? old.quality + 'P' : 'MP4');
           continue;
         }
-        out.push({url, quality, label: quality ? quality + 'P' : 'MP4'});
+        out.push({
+          url,
+          quality,
+          primary,
+          label: primary ? 'MP4 原片' : (quality ? quality + 'P' : 'MP4'),
+        });
       }
     }
-    out.sort((a, b) => b.quality - a.quality);
+    out.sort((a, b) => (b.primary ? 1 : 0) - (a.primary ? 1 : 0) || b.quality - a.quality);
     return out;
   },
 
@@ -582,18 +598,58 @@ Park.register({
       throw Park.error('PARSE', 'Fapcat 页面中未找到有效的 get_file 正片地址');
     }
 
-    // 不再对直链发任何探测请求。那条地址是页面本次生成的时效票据，多打一次
-    // 就可能被站点判成重复取用，原生播放器随后再拉就是 403（Source error）。
-    // 直接按清晰度从高到低交给播放器，由它用第一条起播。
-    const origin = pageUrl.origin;
+    // 只给 Referer，不给 Origin。官方维护的 rule34video.js（同样是 Cloudflare +
+    // KVS 站）就是只发 Referer；媒体 GET 本来也不是 CORS 请求，浏览器不会带
+    // Origin。原生校验层对任何非法头都是整条变体作废（Error::Unavailable），
+    // 少一个头就少一个失败面。
+    //
+    // 诊断开关：FAPCAT_DIAG = true 时，先对首选直链发一次单字节 Range 请求，
+    // 把真实的状态码 / Content-Type / 响应片段塞进错误文案显示出来。这是为了
+    // 从用户住宅 IP 拿到 Cloudflare 到底回什么的实证（我的出口被封，探测无效）。
+    if (FAPCAT_DIAG) {
+      await this.fapcatDiagnose(candidates[0].url, page);
+    }
+
     return candidates.map((entry, index) => ({
       url: entry.url,
       format: 'mp4',
       quality: entry.quality,
       label: entry.label,
-      headers: {Referer: page, Origin: origin},
+      headers: {Referer: page},
       ...(index === 0 ? {preferred: true} : {}),
     }));
+  },
+
+  // 一次性诊断：把直链的真实响应摊到界面上。
+  async fapcatDiagnose(url, referer) {
+    let response;
+    try {
+      response = await this.http.request({
+        url,
+        method: 'GET',
+        headers: {Referer: referer, Range: 'bytes=0-1'},
+        mode: 'native',
+        followRedirects: false,
+        timeout: 20000,
+      });
+    } catch (error) {
+      throw Park.error('DIAG', 'DIAG 请求异常：' + ((error && error.message) || error));
+    }
+    const status = response && response.status;
+    const type = String(this.responseHeader(response, 'content-type') || '(none)');
+    const location = String(this.responseHeader(response, 'location') || '');
+    if (status === 200 || status === 206) return;   // 直链可用，正常交给播放器
+    let snippet = '';
+    try {
+      snippet = String(response.body == null ? '' : response.body)
+        .replace(/[^\x20-\x7e]+/g, ' ')
+        .trim()
+        .slice(0, 80);
+    } catch (_) {}
+    throw Park.error('DIAG',
+      'DIAG status=' + status + ' type=' + type.slice(0, 40) +
+      (location ? ' loc=' + location.slice(0, 60) : '') +
+      ' body=' + snippet);
   },
 
   /* ---------------- VIDEO LIST ---------------- */
@@ -1133,6 +1189,7 @@ Park.register({
         return await this.fapcatVariants(pageUrl);
       } catch (error) {
         const code = error && error.code;
+        if (code === 'DIAG') throw error;          // 诊断信息原样透出，不要被吞
         if (code === 'UNSUPPORTED') throw error;
         if (['PARSE', 'BLOCKED', 'HTTP', 'NETWORK', 'TIMEOUT', 'CLOUDFLARE'].includes(code)) {
           throw Park.error('UNSUPPORTED', '未找到可用的 MP4 视频源');
