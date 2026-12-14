@@ -55,7 +55,7 @@ Park.register({
 
   key: 'tubegalore',
   name: 'Tubegalore',
-  version: '0.1.8',
+  version: '0.1.9',
   minAppVersion: '0.13.6',
   type: 'video',
   category: 'adult',
