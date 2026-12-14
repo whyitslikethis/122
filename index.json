@@ -5,9 +5,9 @@
     {
       "key": "tubegalore",
       "name": "Tubegalore",
-      "version": "0.2.1",
+      "version": "0.2.2",
       "minAppVersion": "0.13.6",
-      "description": "聚合视频站，支持 Eporner 与 ABXXX 原生播放及其他来源网页播放",
+      "description": "聚合视频站，支持 Eporner、ABXXX 与 Fapcat 原生 MP4 播放",
       "file": "tubegalore.js",
       "apiVersion": 2
     }
