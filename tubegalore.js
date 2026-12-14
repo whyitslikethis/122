@@ -1,7 +1,7 @@
 
 /*
  * Tubegalore HentaiPark source
- * Version: 0.1.3
+ * Version: 0.1.5
  * Native MP4 playback for Eporner sources.
  */
 Park.register({
@@ -55,7 +55,7 @@ Park.register({
 
   key: 'tubegalore',
   name: 'Tubegalore',
-  version: '0.1.4',
+  version: '0.1.5',
   minAppVersion: '0.13.6',
   type: 'video',
   category: 'adult',
@@ -970,7 +970,7 @@ Park.register({
 
   /* ---------------- WEB PLAYER FALLBACK ---------------- */
 
-  async webVideo(id) {
+  async webVideo(id, episodeId) {
     const parts = this.splitId(id);
 
     if (!parts) {
@@ -982,35 +982,38 @@ Park.register({
 
     const addCandidate = (value, base) => {
       try {
-        const url = new URL(
-          String(value || ''),
-          base
-        );
+        const url = new URL(String(value || ''), base);
 
         if (
-          url.protocol === 'https:' &&
-          !url.username &&
-          !url.password &&
+          url.protocol !== 'https:' ||
+          url.username ||
+          url.password ||
+          (url.port && url.port !== '443') ||
+          !url.hostname ||
           !candidates.includes(url.href)
         ) {
-          candidates.push(url.href);
+          return;
         }
+
+        candidates.push(url.href);
       } catch (_) {}
     };
 
-    addCandidate(
-      this.payloadUrl(this.payloadOf(parts.l)),
-      this.BASE
-    );
-
+    /*
+     * Resolve Tubegalore's /out/ redirect first.
+     * Do not send the encoded source page directly to the player:
+     * that page is often only a landing page, not the actual embed.
+     */
     try {
       const response = await this.http.get(out, {
         timeout: 30000,
         followRedirects: false,
+        headers: {
+          Referer: this.BASE + '/',
+        },
       });
 
       const headers = response.headers || {};
-
       const location =
         headers.location ||
         headers.Location ||
@@ -1022,80 +1025,109 @@ Park.register({
         response.status < 400
       ) {
         addCandidate(location, out);
-      } else if (
-        typeof response.url === 'string' &&
-        /^https:\/\//i.test(response.url) &&
-        response.url !== out
-      ) {
-        addCandidate(response.url, out);
       } else {
         const body = String(response.body || '');
 
         const meta =
-          /<meta[^>]+http-equiv=["']?refresh["']?[^>]+url\s*=\s*["']?([^"'\s>]+)/i
+          /<meta[^>]+http-equiv=["']?refresh["']?[^>]+content=["'][^"']*url\s*=\s*([^"']+)/i
             .exec(body);
 
-        const title = meta
-          ? null
-          : /<title>\s*Redirecting to\s+([^<]+?)\s*<\/title>/i
-              .exec(body);
+        const jsRedirect =
+          /(?:window\.location(?:\.href)?|location\.href)\s*=\s*["']([^"']+)["']/i
+            .exec(body);
 
-        const target = (
-          meta ? meta[1] :
-          (title ? title[1] : '')
-        ).replace(/&amp;/g, '&');
+        const title =
+          /<title>\s*Redirecting to\s+([^<]+?)\s*<\/title>/i
+            .exec(body);
+
+        const target = meta
+          ? meta[1]
+          : (jsRedirect ? jsRedirect[1] : (title ? title[1] : ''));
 
         if (target) {
-          addCandidate(target, out);
+          addCandidate(
+            target.replace(/&amp;/g, '&').trim(),
+            out
+          );
         }
       }
     } catch (_) {}
 
     if (!candidates.length) {
-      throw Park.error(
-        'PARSE',
-        '播放地址解析失败'
-      );
+      throw Park.error('PARSE', '播放地址解析失败');
     }
 
-    const navigationDomains = new Set();
-
     for (const candidate of candidates) {
-      navigationDomains.add(
-        new URL(candidate).hostname
-      );
-
       try {
         const response = await this.http.get(candidate, {
           timeout: 30000,
+          headers: {
+            Referer: out,
+          },
         });
 
-        const finalUrl =
-          response &&
-          typeof response.url === 'string'
-            ? new URL(response.url)
-            : new URL(candidate);
-
-        if (
-          response &&
-          response.ok &&
-          finalUrl.protocol === 'https:'
-        ) {
-          navigationDomains.add(finalUrl.hostname);
-
-          return {
-            url: finalUrl.href,
-            navigationDomains: Array.from(navigationDomains),
-            frameDomains: [],
-          };
+        if (!response || !response.ok) {
+          continue;
         }
+
+        let pageUrl = candidate;
+
+        if (typeof response.url === 'string') {
+          addCandidate(response.url, candidate);
+          try {
+            const finalUrl = new URL(response.url);
+            if (
+              finalUrl.protocol === 'https:' &&
+              !finalUrl.username &&
+              !finalUrl.password &&
+              (!finalUrl.port || finalUrl.port === '443')
+            ) {
+              pageUrl = finalUrl.href;
+            }
+          } catch (_) {}
+        }
+
+        const page = Park.html.parse(String(response.body || ''));
+        const frameDomains = new Set();
+
+        /*
+         * Only declare iframe hosts actually present in the returned
+         * player document. Do not wildcard or guess third-party domains.
+         */
+        for (const frame of page.querySelectorAll('iframe[src]')) {
+          const src = frame.getAttribute('src') || '';
+
+          try {
+            const frameUrl = new URL(src, pageUrl);
+
+            if (
+              frameUrl.protocol === 'https:' &&
+              !frameUrl.username &&
+              !frameUrl.password &&
+              (!frameUrl.port || frameUrl.port === '443') &&
+              frameUrl.hostname
+            ) {
+              frameDomains.add(frameUrl.hostname);
+            }
+          } catch (_) {}
+        }
+
+        const navigationDomains = new Set();
+
+        for (const url of [candidate, pageUrl]) {
+          try {
+            navigationDomains.add(new URL(url).hostname);
+          } catch (_) {}
+        }
+
+        return {
+          url: pageUrl,
+          navigationDomains: Array.from(navigationDomains),
+          frameDomains: Array.from(frameDomains),
+        };
       } catch (_) {}
     }
 
-    return {
-      url: candidates[0],
-      navigationDomains: Array.from(navigationDomains),
-      frameDomains: [],
-    };
+    throw Park.error('PARSE', '播放地址解析失败');
   },
 });
