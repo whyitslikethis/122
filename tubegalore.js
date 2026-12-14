@@ -1,7 +1,7 @@
 
 /*
  * Tubegalore HentaiPark source
- * Version: 0.2.0
+ * Version: 0.2.1
  * Native MP4 playback for Eporner sources.
  */
 Park.register({
@@ -55,7 +55,7 @@ Park.register({
 
   key: 'tubegalore',
   name: 'Tubegalore',
-  version: '0.2.0',
+  version: '0.2.1',
   minAppVersion: '0.13.6',
   type: 'video',
   category: 'adult',
@@ -1116,7 +1116,7 @@ Park.register({
       return {
         url: sourceUrl.href,
         navigationDomains: ['fapcat.com', 'www.fapcat.com'],
-        frameDomains: [],
+        frameDomains: ['challenges.cloudflare.com'],
       };
     }
     const out = this.outUrl(parts);
