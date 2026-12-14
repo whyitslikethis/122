@@ -1,9 +1,9 @@
 
 /*
  * Tubegalore HentaiPark source
- * Version: 0.2.4
+ * Version: 0.2.5
  * Native MP4 playback for Eporner / ABXXX / Fapcat。
- * Fapcat 直链先经无凭据 HEAD 校验，验不过即降级为网页播放，避免「视频加载失败」。
+ * Fapcat 直链只剔除确定失效的（404/410），其余照常原生播放；解析失败才回退网页。
  */
 Park.register({
   i18n: {
@@ -56,7 +56,7 @@ Park.register({
 
   key: 'tubegalore',
   name: 'Tubegalore',
-  version: '0.2.4',
+  version: '0.2.5',
   minAppVersion: '0.13.6',
   type: 'video',
   category: 'adult',
@@ -439,6 +439,32 @@ Park.register({
     return url.href;
   },
 
+  // 探测直链能否被无凭据客户端拉取。只区分「确定失效」和「判不了」，
+  // 绝不把 Cloudflare 的 HTML 挑战页当成失效证据。
+  async fapcatProbe(url, referer) {
+    try {
+      const response = await this.http.request({
+        url,
+        method: 'HEAD',
+        headers: {Referer: referer},
+        mode: 'native',
+        followRedirects: false,
+        timeout: 8000,
+      });
+      if (response.status === 404 || response.status === 410) return 'gone';
+      if ([301, 302, 303, 307, 308].includes(response.status)) return 'unknown';
+      if (!response.ok) return 'unknown';
+      const type = String(this.responseHeader(response, 'content-type') || '')
+        .split(';')[0].trim().toLowerCase();
+      if (type === 'video/mp4' ||
+          type === 'application/octet-stream' ||
+          type === 'binary/octet-stream') return 'ok';
+      return 'unknown';
+    } catch (_) {
+      return 'unknown';
+    }
+  },
+
   async fapcatVariants(pageUrl) {
     const response = await this.http.get(pageUrl.href, {
       mode: 'browser',
@@ -460,21 +486,33 @@ Park.register({
       throw Park.error('PARSE', 'Fapcat 页面中未找到有效的 get_file 正片地址');
     }
 
-    // HentaiPark 的原生媒体客户端是无凭据的独立客户端（不读站点 Cookie），
-    // 部分 get_file 会直接 403，界面上就显示「视频加载失败」。所以先把
-    // 直链验一遍：HEAD 拿 Content-Type，必须真的是 video/mp4 才交出去。
-    // 验不过就抛 PARSE，由 videos() 转成 UNSUPPORTED，回退到带会话的网页播放。
-    const variants = await this.upstreamVariants(
-      mediaUrls.map((url, index) => ({
-        url,
-        quality: 0,
-        label: index === 0 ? 'MP4 原画' : 'MP4 备用',
-      })),
-      {Referer: actual.href}
-    );
-    if (!variants.length) {
+    // 逐条探一次，但只剔除「确定失效」的：
+    //   404 / 410                                    → 判死，剔除
+    //   video/mp4、octet-stream                      → 确定可播，排最前
+    //   403 / 405 / text/html / 网络错误 / 跳转      → 判不了（多半是 Cloudflare
+    //                                                  挡了无凭据 HEAD），保留
+    // 注意：不能把 HTML 一律判死，否则 CF 挑战页会让每一条都退化成网页播放。
+    const graded = [];
+    for (let index = 0; index < mediaUrls.length && index < 2; index++) {
+      const url = mediaUrls[index];
+      const state = await this.fapcatProbe(url, actual.href);
+      if (state === 'gone') continue;
+      graded.push({
+        state,
+        entry: {
+          url,
+          quality: 0,
+          label: index === 0 ? 'MP4 原画' : 'MP4 备用',
+          headers: {Referer: actual.href},
+        },
+      });
+    }
+    if (!graded.length) {
       throw Park.error('PARSE', 'Fapcat 直链无法直接播放');
     }
+    // 探明可播的排前面，判不了的按原顺序跟在后面。
+    graded.sort((a, b) => (a.state === 'ok' ? 0 : 1) - (b.state === 'ok' ? 0 : 1));
+    const variants = graded.map(x => x.entry);
     variants[0].preferred = true;
     return variants;
   },
