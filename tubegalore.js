@@ -1,15 +1,12 @@
 
 /*
  * Tubegalore HentaiPark source
- * Version: 0.2.8
+ * Version: 0.2.9
  * Native MP4 playback for Eporner / ABXXX / Fapcat。
- * Fapcat 用原生 HTTP 取页面（不跑播放器 JS），不探测直链；
- * 首选档固定为站点自用的 video_url 原片，备用档按清晰度降序排列。
+ * Fapcat 用原生 HTTP 取页面（不跑播放器 JS）；首选档固定为站点自用的
+ * video_url 原片。直链若被 Cloudflare 挑战（原生客户端无 Cookie，必失败），
+ * 则自动改走 webVideo 网页播放，而不是弹 u10。
  */
-// 诊断开关：临时置 true，播放 fapcat 视频时会把直链真实状态码显示在错误里。
-// 拿到结论后改回 false。
-const FAPCAT_DIAG = true;
-
 Park.register({
   i18n: {
     'zh-Hant': {
@@ -61,7 +58,7 @@ Park.register({
 
   key: 'tubegalore',
   name: 'Tubegalore',
-  version: '0.2.8',
+  version: '0.2.9',
   minAppVersion: '0.13.6',
   type: 'video',
   category: 'adult',
@@ -603,14 +600,34 @@ Park.register({
     // Origin。原生校验层对任何非法头都是整条变体作废（Error::Unavailable），
     // 少一个头就少一个失败面。
     //
-    // 诊断开关：FAPCAT_DIAG = true 时，先对首选直链发一次单字节 Range 请求，
-    // 把真实的状态码 / Content-Type / 响应片段塞进错误文案显示出来。这是为了
-    // 从用户住宅 IP 拿到 Cloudflare 到底回什么的实证（我的出口被封，探测无效）。
-    if (FAPCAT_DIAG) {
-      await this.fapcatDiagnose(candidates[0].url, page);
+    // ---- 为什么还要预检 ----
+    // 实测（用户住宅 IP，0.2.8 诊断版）：这个 get_file 直链会被 Cloudflare 拦，
+    // 应用返回「Cloudflare 验证：{host}」。而原生媒体客户端（park-media）
+    // 源码里没有任何 cookie 处理，永远拿不到 cf_clearance；规范也写明
+    // 'native' 是无凭据客户端。所以 CF 一旦挑战这条直链，原生播放就必失败。
+    //
+    // 因此这里用一次单字节 Range 探针做路由：
+    //   200 / 206  → 直链原生可取，照常原生播放
+    //   其他/抛错  → 改成抛 UNSUPPORTED，让应用自动回退 webVideo
+    //               （规范：网页播放器在独立临时会话内自行处理 CF 验证）
+    // 这样 CF 拦住的片子不会再变成 u10「视频加载失败」，而是无缝走网页播放。
+    let pick = -1;
+    for (let index = 0; index < candidates.length && index < 2; index++) {
+      if (await this.fapcatPlayable(candidates[index].url, page)) {
+        pick = index;
+        break;
+      }
+    }
+    if (pick < 0) {
+      throw Park.error('UNSUPPORTED', 'Fapcat 源站受 Cloudflare 保护，改用应用内网页播放');
     }
 
-    return candidates.map((entry, index) => ({
+    // 探明可播的那档放首选，其余照旧跟在后面当备用。
+    const ordered = pick === 0
+      ? candidates
+      : [candidates[pick]].concat(candidates.filter((_, i) => i !== pick));
+
+    return ordered.map((entry, index) => ({
       url: entry.url,
       format: 'mp4',
       quality: entry.quality,
@@ -620,36 +637,28 @@ Park.register({
     }));
   },
 
-  // 一次性诊断：把直链的真实响应摊到界面上。
-  async fapcatDiagnose(url, referer) {
-    let response;
+  // 预检直链能否被「无凭据原生客户端」真正取到。
+  // 只认 200 / 206：Cloudflare 挑战页、403、404、405、超时一律判不可用。
+  async fapcatPlayable(url, referer) {
     try {
-      response = await this.http.request({
+      const response = await this.http.request({
         url,
         method: 'GET',
         headers: {Referer: referer, Range: 'bytes=0-1'},
         mode: 'native',
         followRedirects: false,
-        timeout: 20000,
+        timeout: 12000,
       });
-    } catch (error) {
-      throw Park.error('DIAG', 'DIAG 请求异常：' + ((error && error.message) || error));
+      const status = response && response.status;
+      if (status !== 200 && status !== 206) return false;
+      const type = String(this.responseHeader(response, 'content-type') || '')
+        .split(';')[0].trim().toLowerCase();
+      // 挑战页/Object 错误页即便状态码正常也不能当视频。
+      return type === '' || type === 'video/mp4' ||
+        type === 'application/octet-stream' || type === 'binary/octet-stream';
+    } catch (_) {
+      return false;   // 含 CLOUDFLARE / 网络错误 / 超时
     }
-    const status = response && response.status;
-    const type = String(this.responseHeader(response, 'content-type') || '(none)');
-    const location = String(this.responseHeader(response, 'location') || '');
-    if (status === 200 || status === 206) return;   // 直链可用，正常交给播放器
-    let snippet = '';
-    try {
-      snippet = String(response.body == null ? '' : response.body)
-        .replace(/[^\x20-\x7e]+/g, ' ')
-        .trim()
-        .slice(0, 80);
-    } catch (_) {}
-    throw Park.error('DIAG',
-      'DIAG status=' + status + ' type=' + type.slice(0, 40) +
-      (location ? ' loc=' + location.slice(0, 60) : '') +
-      ' body=' + snippet);
   },
 
   /* ---------------- VIDEO LIST ---------------- */
@@ -1189,7 +1198,6 @@ Park.register({
         return await this.fapcatVariants(pageUrl);
       } catch (error) {
         const code = error && error.code;
-        if (code === 'DIAG') throw error;          // 诊断信息原样透出，不要被吞
         if (code === 'UNSUPPORTED') throw error;
         if (['PARSE', 'BLOCKED', 'HTTP', 'NETWORK', 'TIMEOUT', 'CLOUDFLARE'].includes(code)) {
           throw Park.error('UNSUPPORTED', '未找到可用的 MP4 视频源');
