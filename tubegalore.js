@@ -983,13 +983,13 @@ Park.register({
 
     const safePageUrl = (value, base) => {
       if (typeof value !== 'string' || !value || value.length > 16384 ||
-          /[\\x00-\\x20\\x7f\\\\]/.test(value)) return null;
+          /[\x00-\x20\x7f\\]/.test(value)) return null;
       try {
         const u = new URL(value, base);
         if (u.protocol !== 'https:' || u.username || u.password ||
             (u.port && u.port !== '443') || !u.hostname ||
-            /^(?:localhost|.+\\.localhost|.+\\.local|.+\\.internal|.+\\.test|.+\\.invalid)$/i.test(u.hostname) ||
-            /^\\d{1,3}(?:\\.\\d{1,3}){3}$/.test(u.hostname) ||
+            /^(?:localhost|.+\.localhost|.+\.local|.+\.internal|.+\.test|.+\.invalid)$/i.test(u.hostname) ||
+            /^\d{1,3}(?:\.\d{1,3}){3}$/.test(u.hostname) ||
             u.hostname.includes(':')) return null;
         const checked = Park.url.parse(u.href, u.origin, [u.hostname]);
         return checked ? checked.href : null;
