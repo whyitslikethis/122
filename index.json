@@ -5,7 +5,7 @@
     {
       "key": "tubegalore",
       "name": "Tubegalore",
-      "version": "0.1.4",
+      "version": "0.1.5",
       "minAppVersion": "0.13.6",
       "description": "聚合视频站，支持热门、评分、分类与搜索",
       "file": "tubegalore.js",
