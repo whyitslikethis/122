@@ -1,11 +1,11 @@
 
 /*
  * Tubegalore HentaiPark source
- * Version: 0.3.1
+ * Version: 0.3.2
  * Native MP4 playback for Eporner / ABXXX / Fapcat。
- * 只做原生播放：不实现 webVideo，任何分支都不抛 UNSUPPORTED。
- * 原生播放器取不到的源（Cloudflare 挑战、直链失效、未支持的上游）直接报
- * 「该视频无法播放」，绝不回退到内嵌网页。
+ * Fapcat 优先原生播放（只探首选档）；直链被 Cloudflare 挑战或解析失败时
+ * 抛 UNSUPPORTED，应用按规范自动回退到 webVideo（应用内受控网页播放器）。
+ * 其它上游只走原生：无法播放时直接报「该视频无法播放」，绝不回退网页。
  */
 Park.register({
   i18n: {
@@ -58,7 +58,7 @@ Park.register({
 
   key: 'tubegalore',
   name: 'Tubegalore',
-  version: '0.3.1',
+  version: '0.3.2',
   minAppVersion: '0.13.6',
   type: 'video',
   category: 'adult',
@@ -602,7 +602,7 @@ Park.register({
       }
     }
     if (!candidates.length) {
-      throw Park.error('PARSE', '该视频无法播放');
+      throw Park.error('UNSUPPORTED', 'Fapcat 源站受限，改用应用内网页播放');
     }
 
     // 只给 Referer，不给 Origin。官方维护的 rule34video.js（同样是 Cloudflare +
@@ -614,9 +614,9 @@ Park.register({
     // 备用档与首选同主机，探第二档不会改变结论，只会让开播前白白多等一个来回。
     // 单字节 Range 一次就够：
     //   200 / 206  → 直链原生可取，交给原生播放器（首选 = 站点自用的 video_url 原片）
-    //   其余/抛错  → 原生播不了，直接报「该视频无法播放」，绝不回退网页
+    //   其余/抛错  → 原生播不了，抛 UNSUPPORTED 让应用自动回退 webVideo（应用内网页）
     if (!(await this.fapcatPlayable(candidates[0].url, page))) {
-      throw Park.error('PARSE', '该视频无法播放');
+      throw Park.error('UNSUPPORTED', 'Fapcat 源站受 Cloudflare 保护，改用应用内网页播放');
     }
 
     return candidates.map((entry, index) => ({
@@ -1179,11 +1179,21 @@ Park.register({
     catch (_) { throw Park.error('PARSE', '该视频无法播放'); }
 
     // Fapcat（KVS）：页面 flashvars 里带本次生成的 get_file 正片地址，直接交给
-    // 原生 MP4 播放器。这里不抛 UNSUPPORTED、插件也没有 webVideo，所以原生
-    // 取不到就只报错，绝不回退内嵌网页。
+    // 原生 MP4 播放器。原生取不到（解析失败 / 直链被 Cloudflare 挑战）时抛
+    // UNSUPPORTED，应用按规范自动回退到 webVideo（应用内网页播放器），而不是
+    // 弹 u10「视频加载失败」。其它上游不享受这个回退，仍然直接报无法播放。
     if (pageUrl.protocol === 'https:' &&
         /^(?:www\.)?fapcat\.com$/i.test(pageUrl.hostname)) {
-      return this.fapcatVariants(pageUrl);
+      try {
+        return await this.fapcatVariants(pageUrl);
+      } catch (error) {
+        const code = error && error.code;
+        if (code === 'UNSUPPORTED') throw error;
+        if (['PARSE', 'BLOCKED', 'HTTP', 'NETWORK', 'TIMEOUT', 'CLOUDFLARE'].includes(code)) {
+          throw Park.error('UNSUPPORTED', 'Fapcat 源站受限，改用应用内网页播放');
+        }
+        throw error;
+      }
     }
 
     // 官方 iXXX 插件已验证 ABXXX 使用 /api/videofile.php 返回真实 MP4 候选。
@@ -1373,6 +1383,32 @@ Park.register({
     videos[0].preferred = true;
 
     return videos;
+  },
+
+  /* ---------------- WEB PLAYER FALLBACK (FAPCAT ONLY) ---------------- */
+
+  // 仅 Fapcat 提供应用内网页兜底：fapcat 的 MP4 直链受 Cloudflare 挑战，
+  // 原生媒体客户端不带 Cookie 拿不到 cf_clearance，只能交给受控 WebView
+  // 在独立临时会话里自行完成验证。其它上游不返回网页。
+  async webVideo(id, episodeId) {
+    const parts = this.splitId(id);
+    if (!parts) throw Park.error('NOT_FOUND', '页面不存在');
+
+    const sourceValue = this.payloadUrl(this.payloadOf(parts.l));
+    let sourceUrl;
+    try { sourceUrl = new URL(sourceValue); }
+    catch (_) { throw Park.error('UNSUPPORTED', '无法识别外部视频来源'); }
+
+    if (sourceUrl.protocol === 'https:' &&
+        /^(?:www\.)?fapcat\.com$/i.test(sourceUrl.hostname)) {
+      return {
+        url: sourceUrl.href,
+        navigationDomains: ['fapcat.com', 'www.fapcat.com'],
+        frameDomains: ['challenges.cloudflare.com'],
+      };
+    }
+
+    throw Park.error('UNSUPPORTED', '该视频无法播放');
   },
 
 });
