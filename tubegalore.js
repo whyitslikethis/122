@@ -1,11 +1,13 @@
 
 /*
  * Tubegalore HentaiPark source
- * Version: 0.3.2
+ * Version: 0.3.4
  * Native MP4 playback for Eporner / ABXXX / Fapcat。
- * Fapcat 优先原生播放（只探首选档）；直链被 Cloudflare 挑战或解析失败时
- * 抛 UNSUPPORTED，应用按规范自动回退到 webVideo（应用内受控网页播放器）。
- * 其它上游只走原生：无法播放时直接报「该视频无法播放」，绝不回退网页。
+ * 只做原生播放：不实现 webVideo，任何分支都不抛 UNSUPPORTED。
+ * Fapcat 原生探针被 Cloudflare 拦下时，会借浏览器会话过盾拿回插件会话 Cookie，
+ * 再用原生请求读 get_file 的 302 目标；只有落到 fapcat 以外、无 Cookie 也能
+ * 200/206 取到的 CDN 地址才交给原生播放器。拿不到就报「该视频无法播放」，
+ * 绝不回退到内嵌网页。
  */
 Park.register({
   i18n: {
@@ -58,7 +60,7 @@ Park.register({
 
   key: 'tubegalore',
   name: 'Tubegalore',
-  version: '0.3.2',
+  version: '0.3.4',
   minAppVersion: '0.13.6',
   type: 'video',
   category: 'adult',
@@ -588,6 +590,193 @@ Park.register({
     return typeof html === 'string' && /\bvideo_url\b/.test(html);
   },
 
+  fapcatHost(hostname) {
+    return /^(?:[a-z0-9-]+\.)*fapcat\.com$/i.test(
+      String(hostname || '').replace(/\.+$/, '')
+    );
+  },
+
+  // 交给原生播放器的 CDN 地址：必须是公网 HTTPS，且不在 fapcat 主机（含子域）下。
+  // 播放器的媒体客户端不带任何 Cookie，fapcat 自家地址只会再撞一次 Cloudflare。
+  fapcatCdnUrl(value, base) {
+    if (typeof value !== 'string' || !value || value.length > 16384 ||
+        /[\x00-\x20\x7f\\]/.test(value)) return '';
+    let url;
+    try { url = new URL(value, base); } catch (_) { return ''; }
+    if (url.protocol !== 'https:' || url.username || url.password || url.port) return '';
+    if (this.fapcatHost(url.hostname)) return '';
+    url.hash = '';
+    return url.href;
+  },
+
+  // 会话里是否还留着 fapcat 的 Cookie（cf_clearance 等）。有 Cookie 时原生
+  // 请求拿到的 200/206 对不带 Cookie 的播放器不算数，需要走 CDN 解析流程。
+  async fapcatHasCookies() {
+    try {
+      if (!this.cookies || typeof this.cookies.get !== 'function') return false;
+      const jar = await this.cookies.get('https://www.fapcat.com/');
+      if (!jar) return false;
+      if (Array.isArray(jar)) return jar.length > 0;
+      if (typeof jar === 'object') return Object.keys(jar).length > 0;
+      return false;
+    } catch (_) { return false; }
+  },
+
+  // 只清插件分区里的 fapcat Cookie，让每条视频的首次探针都是「无凭据」状态；
+  // 浏览器会话的 Cookie 由应用自己保管，不受影响。
+  async fapcatForget() {
+    try {
+      if (this.cookies && typeof this.cookies.clear === 'function') {
+        await this.cookies.clear('https://www.fapcat.com/');
+      }
+    } catch (_) {}
+  },
+
+  // 用浏览器模式打开一个不会消耗正片票据的同站地址，让隐藏浏览器完成
+  // Cloudflare 验证；响应里的 cf_clearance 与验证 UA 会被应用同步回插件会话。
+  async fapcatWarm(url) {
+    try {
+      await this.http.request({
+        url,
+        method: 'GET',
+        mode: 'browser',
+        timeout: 18000,
+        headers: {Accept: 'text/html,application/xhtml+xml'},
+      });
+    } catch (_) {}
+  },
+
+  // 直接对取流地址发浏览器 HEAD：不下载正片，只让已经过盾的浏览器会话
+  // 再替这条 get_file 地址完成一次挑战；结果里的 Cookie 同样会被同步。
+  async fapcatBrowserHead(url, referer) {
+    try {
+      await this.http.request({
+        url,
+        method: 'HEAD',
+        mode: 'browser',
+        timeout: 18000,
+        headers: {Referer: referer, Range: 'bytes=0-1'},
+      });
+    } catch (_) {}
+  },
+
+  // 会话带上验证 Cookie 后，原生逐跳读 Location（不跟随、不下载正片）。
+  // 同站跳转继续走；一旦跳到 fapcat 以外的主机就停下交给 CDN 校验。
+  async fapcatLocation(url, referer) {
+    let current = url;
+    const seen = new Set();
+    for (let hop = 0; hop < 4; hop++) {
+      if (seen.has(current)) return {};
+      seen.add(current);
+      let response;
+      try {
+        response = await this.http.request({
+          url: current,
+          method: 'GET',
+          headers: {Referer: referer, Range: 'bytes=0-1'},
+          mode: 'native',
+          followRedirects: false,
+          timeout: 10000,
+        });
+      } catch (_) {
+        return {};
+      }
+      const status = response && response.status;
+      if ([301, 302, 303, 307, 308].includes(status)) {
+        const raw = this.responseHeader(response, 'location');
+        if (!raw) return {};
+        let next;
+        try { next = new URL(raw, current); } catch (_) { return {}; }
+        if (next.protocol !== 'https:' ||
+            next.username || next.password || next.port) return {};
+        next.hash = '';
+        if (!this.fapcatHost(next.hostname)) return {external: next.href};
+        current = next.href;
+        continue;
+      }
+      if (this.fapcatVideoResponse(response)) return {stream: true};
+      return {};
+    }
+    return {};
+  },
+
+  // 外域 CDN 地址用原生逐跳探测：目标不在插件声明域内，传输层不会附带正式
+  // 站点 Cookie，和播放器的媒体客户端一样是「无凭据」请求。只要 200/206 且
+  // 是视频类型就接受；中途只要有一跳落回 fapcat 主机就放弃。
+  async fapcatCdnPlayable(value, referer) {
+    let url = this.fapcatCdnUrl(value, value);
+    if (!url) return '';
+    const seen = new Set();
+    for (let hop = 0; hop < 4; hop++) {
+      if (seen.has(url)) return '';
+      seen.add(url);
+      let response;
+      try {
+        response = await this.http.request({
+          url,
+          method: 'GET',
+          headers: {Referer: referer, Range: 'bytes=0-1'},
+          mode: 'native',
+          followRedirects: false,
+          timeout: 8000,
+        });
+      } catch (_) {
+        return '';
+      }
+      const status = response && response.status;
+      if ([301, 302, 303, 307, 308].includes(status)) {
+        const next = this.fapcatCdnUrl(this.responseHeader(response, 'location'), url);
+        if (!next) return '';
+        url = next;
+        continue;
+      }
+      if (!this.fapcatVideoResponse(response)) return '';
+      return url;
+    }
+    return '';
+  },
+
+  // 原生探针失败后的最后一条路（仍然不进网页）：
+  //   1. 借浏览器会话过 Cloudflare，把 cf_clearance / 验证 UA 同步回插件会话；
+  //   2. 带 Cookie 的原生请求读 /get_file/ 的 302 Location；
+  //   3. 目标是外域 CDN 且无 Cookie 探测 200/206，就返回该地址。
+  // 同域直出 200/206、目标是 fapcat 主机、或过盾失败，一律返回空。
+  async fapcatResolveCdn(url, page, sessionReady) {
+    try {
+      const accept = async (result) => {
+        if (!result || !result.external) return '';
+        return this.fapcatCdnPlayable(result.external, page);
+      };
+      if (sessionReady) {
+        const first = await this.fapcatLocation(url, page);
+        const hit = await accept(first);
+        if (hit) return hit;
+        if (first.stream) return '';
+      }
+      // 首页与 /get_file/ 路径都只是用来触发/完成同站验证，不碰这条视频的票据。
+      for (const warmUrl of [
+        'https://www.fapcat.com/',
+        'https://www.fapcat.com/get_file/',
+      ]) {
+        await this.fapcatWarm(warmUrl);
+        const result = await this.fapcatLocation(url, page);
+        const hit = await accept(result);
+        if (hit) return hit;
+        if (result.stream) return '';
+      }
+      // 若挑战只针对完整取流地址，直接对这条地址发 HEAD 让浏览器去解盾；
+      // 跨域重定向会被浏览器层拦下，但验证 Cookie 可能已留在浏览器上下文里，
+      // 再打开一次首页把它同步回插件会话。
+      await this.fapcatBrowserHead(url, page);
+      await this.fapcatWarm('https://www.fapcat.com/');
+      const last = await this.fapcatLocation(url, page);
+      const hit = await accept(last);
+      return hit || '';
+    } finally {
+      await this.fapcatForget();
+    }
+  },
+
   async fapcatVariants(pageUrl) {
     const page = pageUrl.href;
     let html = await this.fapcatPage(page);
@@ -602,25 +791,36 @@ Park.register({
       }
     }
     if (!candidates.length) {
-      throw Park.error('UNSUPPORTED', 'Fapcat 源站受限，改用应用内网页播放');
+      throw Park.error('PARSE', '该视频无法播放');
     }
+
+    // 把上一条视频或页面兜底留下的 fapcat Cookie 清掉，保证首次探针无凭据。
+    const hadCookies = await this.fapcatHasCookies();
+    await this.fapcatForget();
 
     // 只给 Referer，不给 Origin。官方维护的 rule34video.js（同样是 Cloudflare +
     // KVS 站）就是只发 Referer；媒体 GET 本来也不是 CORS 请求，浏览器不会带
     // Origin。原生校验层对任何非法头都是整条变体作废（Error::Unavailable），
     // 少一个头就少一个失败面。
     //
-    // 只探「首选」这一档：get_file 的 Cloudflare 挑战按主机生效，同一视频的
-    // 备用档与首选同主机，探第二档不会改变结论，只会让开播前白白多等一个来回。
-    // 单字节 Range 一次就够：
+    // 先只探「首选」这一档：get_file 的 Cloudflare 挑战按主机生效，同一视频的
+    // 备用档与首选同主机，探第二档不会改变结论。单字节 Range 一次就够：
     //   200 / 206  → 直链原生可取，交给原生播放器（首选 = 站点自用的 video_url 原片）
-    //   其余/抛错  → 原生播不了，抛 UNSUPPORTED 让应用自动回退 webVideo（应用内网页）
-    if (!(await this.fapcatPlayable(candidates[0].url, page))) {
-      throw Park.error('UNSUPPORTED', 'Fapcat 源站受 Cloudflare 保护，改用应用内网页播放');
+    //   其余/抛错  → 尝试 Cloudflare 过盾 + 读 get_file 的 302 外域 CDN 地址；
+    //                拿不到就报「该视频无法播放」，绝不回退网页
+    const first = candidates[0];
+    const playable = await this.fapcatPlayable(first.url, page);
+    let primaryUrl = first.url;
+    if (!playable || hadCookies) {
+      // hadCookies 时 200/206 可能只是旧 Cookie 放行，对播放器不算数；
+      // 能解析出外域 CDN 就用 CDN 地址，解析不到而原地址本身可播就仍用原地址。
+      const resolved = await this.fapcatResolveCdn(first.url, page, hadCookies);
+      if (resolved) primaryUrl = resolved;
+      else if (!playable) throw Park.error('PARSE', '该视频无法播放');
     }
 
     return candidates.map((entry, index) => ({
-      url: entry.url,
+      url: index === 0 ? primaryUrl : entry.url,
       format: 'mp4',
       quality: entry.quality,
       label: entry.label,
@@ -641,16 +841,22 @@ Park.register({
         followRedirects: false,
         timeout: 8000,
       });
-      const status = response && response.status;
-      if (status !== 200 && status !== 206) return false;
-      const type = String(this.responseHeader(response, 'content-type') || '')
-        .split(';')[0].trim().toLowerCase();
-      // 挑战页/Object 错误页即便状态码正常也不能当视频。
-      return type === '' || type === 'video/mp4' ||
-        type === 'application/octet-stream' || type === 'binary/octet-stream';
+      return this.fapcatVideoResponse(response);
     } catch (_) {
       return false;   // 含 CLOUDFLARE / 网络错误 / 超时
     }
+  },
+
+  // 200/206 且类型是视频（或 CDN 常见的 octet-stream）才算拿到正片；
+  // 挑战页 / 错误页即便状态码正常也不会是 video/mp4。
+  fapcatVideoResponse(response) {
+    if (!response) return false;
+    const status = response.status;
+    if (status !== 200 && status !== 206) return false;
+    const type = String(this.responseHeader(response, 'content-type') || '')
+      .split(';')[0].trim().toLowerCase();
+    return type === '' || type === 'video/mp4' ||
+      type === 'application/octet-stream' || type === 'binary/octet-stream';
   },
 
   /* ---------------- VIDEO LIST ---------------- */
@@ -1179,21 +1385,11 @@ Park.register({
     catch (_) { throw Park.error('PARSE', '该视频无法播放'); }
 
     // Fapcat（KVS）：页面 flashvars 里带本次生成的 get_file 正片地址，直接交给
-    // 原生 MP4 播放器。原生取不到（解析失败 / 直链被 Cloudflare 挑战）时抛
-    // UNSUPPORTED，应用按规范自动回退到 webVideo（应用内网页播放器），而不是
-    // 弹 u10「视频加载失败」。其它上游不享受这个回退，仍然直接报无法播放。
+    // 原生 MP4 播放器。这里不抛 UNSUPPORTED、插件也没有 webVideo，所以原生
+    // 取不到就只报错，绝不回退内嵌网页。
     if (pageUrl.protocol === 'https:' &&
         /^(?:www\.)?fapcat\.com$/i.test(pageUrl.hostname)) {
-      try {
-        return await this.fapcatVariants(pageUrl);
-      } catch (error) {
-        const code = error && error.code;
-        if (code === 'UNSUPPORTED') throw error;
-        if (['PARSE', 'BLOCKED', 'HTTP', 'NETWORK', 'TIMEOUT', 'CLOUDFLARE'].includes(code)) {
-          throw Park.error('UNSUPPORTED', 'Fapcat 源站受限，改用应用内网页播放');
-        }
-        throw error;
-      }
+      return this.fapcatVariants(pageUrl);
     }
 
     // 官方 iXXX 插件已验证 ABXXX 使用 /api/videofile.php 返回真实 MP4 候选。
@@ -1383,32 +1579,6 @@ Park.register({
     videos[0].preferred = true;
 
     return videos;
-  },
-
-  /* ---------------- WEB PLAYER FALLBACK (FAPCAT ONLY) ---------------- */
-
-  // 仅 Fapcat 提供应用内网页兜底：fapcat 的 MP4 直链受 Cloudflare 挑战，
-  // 原生媒体客户端不带 Cookie 拿不到 cf_clearance，只能交给受控 WebView
-  // 在独立临时会话里自行完成验证。其它上游不返回网页。
-  async webVideo(id, episodeId) {
-    const parts = this.splitId(id);
-    if (!parts) throw Park.error('NOT_FOUND', '页面不存在');
-
-    const sourceValue = this.payloadUrl(this.payloadOf(parts.l));
-    let sourceUrl;
-    try { sourceUrl = new URL(sourceValue); }
-    catch (_) { throw Park.error('UNSUPPORTED', '无法识别外部视频来源'); }
-
-    if (sourceUrl.protocol === 'https:' &&
-        /^(?:www\.)?fapcat\.com$/i.test(sourceUrl.hostname)) {
-      return {
-        url: sourceUrl.href,
-        navigationDomains: ['fapcat.com', 'www.fapcat.com'],
-        frameDomains: ['challenges.cloudflare.com'],
-      };
-    }
-
-    throw Park.error('UNSUPPORTED', '该视频无法播放');
   },
 
 });
